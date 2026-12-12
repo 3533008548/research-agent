@@ -1,3 +1,4 @@
+import { Icon } from "./Icon";
 import type { ReactNode } from "react";
 import { durationLabel, runKindLabel, stageLabel, statusLabel, toolLabel } from "../lib/labels";
 import { failedRunEvent, runEventDescription, runEventStatusLabel } from "../lib/runErrors";
@@ -22,6 +23,7 @@ export function RunInspector({
   onCancel,
   onRetry,
   onOpenRunCenter,
+  idleContent,
   cancelling,
 }: {
   hidden?: boolean;
@@ -31,7 +33,8 @@ export function RunInspector({
   events: RunEvent[];
   onCancel: () => void;
   onRetry: () => void;
-  onOpenRunCenter: () => void;
+  onOpenRunCenter?: () => void;
+  idleContent?: ReactNode;
   cancelling: boolean;
 }) {
   const Container = embedded ? "section" : "aside";
@@ -39,18 +42,22 @@ export function RunInspector({
     <Container id={embedded ? undefined : "run-inspector"} className={embedded ? "inspector-embedded" : "run-inspector"} aria-label="运行检查器" hidden={hidden}>
       <div className="run-inspector-content">
       <div className="panel-heading">
-        <div>
-          <p className="eyebrow">运行检查器</p>
-          <h2>本轮任务</h2>
-        </div>
+        <h2><Icon name="activity" />本轮任务</h2>
         <div className="run-inspector-actions">
-          <button className="text-button" type="button" onClick={onOpenRunCenter}>历史运行</button>
+          {onOpenRunCenter && <button className="text-button" type="button" onClick={onOpenRunCenter}>历史运行</button>}
+          {!run && <span className="idle-label">待命</span>}
           {run && <span className={`status status-${run.status}`}>{statusLabel(run.status)}</span>}
         </div>
       </div>
 
       {!run ? (
-        <p className="empty-panel">开始一项对话或深度研究后，这里会显示脱敏的运行状态和工具活动。</p>
+        <>
+          <div className="idle-task">
+            <div className="idle-signal"><Icon name="activity" size={30} /></div>
+            <p>提问后，可在这里查看任务进度、耗时和工具调用记录。</p>
+          </div>
+          {idleContent}
+        </>
       ) : (
         <>
           <dl className="run-summary">

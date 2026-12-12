@@ -1,5 +1,7 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { ReaderErrorBoundary } from "./components/ReaderErrorBoundary";
+import { Icon } from "./components/Icon";
+import { ContinueReading } from "./components/workspace/ContinueReading";
 import { AppNavigation } from "./components/AppNavigation";
 import { statusLabel } from "./lib/labels";
 import { ChatSurface } from "./components/workspace/ChatSurface";
@@ -60,6 +62,7 @@ export function App() {
   const [selectedDocument, setSelectedDocument] = useState<LibraryDocument | null>(null);
   const [settingsSection, setSettingsSection] = useState<"general"|"daily"|"profile">("general");
   const [translationRequest, setTranslationRequest] = useState({id:"", sequence:0});
+  const [readerActions, setReaderActions] = useState<HTMLDivElement | null>(null);
   const [readerTools, setReaderTools] = useState<HTMLDivElement | null>(null);
   const [showRunTools, setShowRunTools] = useState(false);
   const [isLoading, setIsLoading] = useState(true);
@@ -148,6 +151,10 @@ export function App() {
     if (page === "settings") setSettingsOpened(true);
     if (page === "library") void library.load();
   }
+  function loadDailySettings() {
+    void loadKeywords().catch(error => setNotice({ kind: "error", text: userFacingError(error) }));
+    void loadDailyCenter();
+  }
   function openPaper(document: LibraryDocument) {
     const id = `paper:${document.id}`;
     setReferenceLocation(null);
@@ -231,9 +238,47 @@ export function App() {
   const activeSessionTitle = sessions.find((session) => session.thread_id === activeSessionId)?.title || "对话";
   const runNeedsAttention = inspectedRun && ["failed", "partial_failed"].includes(inspectedRun.status);
 
+  const newSession = useEffectEvent((event: KeyboardEvent) => {
+    if (appPage !== "workspace" || isLoading || !event.altKey || event.ctrlKey || event.shiftKey ||
+        event.metaKey || event.code !== "KeyN" || event.defaultPrevented || event.repeat || event.isComposing) return;
+    event.preventDefault();
+    void startSession();
+  });
+  useEffect(() => {
+    window.addEventListener("keydown", newSession);
+    return () => window.removeEventListener("keydown", newSession);
+  }, []);
+
+  const expanded = layout.leftVisible && layout.viewportWidth >= 876;
+  const rail = appPage !== "workspace" || !expanded;
+  const navigation = {
+    page: appPage, onNavigate: navigate,
+    paperCount: library.data.documents.filter(document => !document.trashed).length,
+    onHistory: () => void openRunCenter(),
+    onDaily: () => {
+      setSettingsSection("daily");
+      navigate("settings");
+      loadDailySettings();
+    },
+  };
+  const dockHeader = chatDocked && layout.rightVisible;
+  const runStatus = inspectedRun && (
+    <button type="button" className={`run-status-button status status-${inspectedRun.status}`}
+      onClick={showRunDetails} aria-label={`查看运行详情：${statusLabel(inspectedRun.status)}`} title="查看运行详情">
+      {statusLabel(inspectedRun.status)}
+    </button>
+  );
+  const rightToggle = (
+    <button type="button" className="icon-button" onClick={layout.toggleRight}
+      aria-controls="run-inspector" aria-expanded={layout.rightVisible}
+      aria-label={layout.rightVisible ? (chatDocked ? "隐藏右侧栏" : "隐藏运行检查器") : (chatDocked ? "显示右侧栏" : "显示运行检查器")}
+      title={layout.rightVisible ? "隐藏右侧栏" : "显示右侧栏"}
+    ><SidebarIcon side="right" /></button>
+  );
+
   return (
-    <main className="app-shell">
-      <AppNavigation page={appPage} onNavigate={navigate} />
+    <main className={rail ? "app-shell" : "app-shell integrated-navigation"}>
+      {rail && <AppNavigation {...navigation} />}
       <div className="app-pages">
       <div
         id="app-page-workspace"
@@ -243,6 +288,7 @@ export function App() {
         className={["workspace", !layout.leftVisible && "workspace-left-hidden", !layout.rightVisible && "workspace-right-hidden"].filter(Boolean).join(" ")}
       >
         <SessionSidebar
+          navigation={rail ? undefined : navigation}
           hidden={!layout.leftVisible}
           sessions={sessions}
           activeSessionId={activeSessionId}
@@ -255,7 +301,7 @@ export function App() {
           {layout.leftResizeProps && <SidebarResizeHandle {...layout.leftResizeProps} />}
         </SessionSidebar>
 
-        <section className={`conversation ${activeWorkbenchTab?.kind === "chat" ? "conversation-chat" : ""}`} aria-label="研究工作台">
+        <section className={`conversation ${activeWorkbenchTab?.kind === "chat" ? "conversation-chat" : activeWorkbenchTab?.kind === "paper" ? "conversation-paper" : ""}`} aria-label="研究工作台">
           <div className="workbench-header">
             <button
               type="button"
@@ -266,6 +312,7 @@ export function App() {
               aria-label={layout.leftVisible ? "隐藏会话侧栏" : "显示会话侧栏"}
               title={layout.leftVisible ? "隐藏会话侧栏" : "显示会话侧栏"}
             ><SidebarIcon side="left" /></button>
+            {activeWorkbenchTab?.kind === "chat" && <span className="workbench-crumb">工作台<Icon name="right" size={14} /></span>}
           <div className="workbench-tabs" role="tablist" aria-label="工作台页面">
             {centerTabs.map((tab) => (
               <div className={`workbench-tab ${tab.id === activeWorkbenchTab?.id ? "active" : ""} ${tab.kind === "chat" ? "draggable-chat-tab" : ""}`} key={tab.id}
@@ -287,8 +334,7 @@ export function App() {
                   }}
                   title={tab.kind === "chat" ? `${activeSessionTitle} · 拖到右侧栏打开（Alt+Shift+→）` : tab.kind === "paper" ? library.data.documents.find(d => d.id === tab.documentId)?.name || tab.title : tab.title}
                 >
-                  {tab.kind === "dailyRun" && <span aria-hidden="true">▧</span>}
-                  {tab.kind === "runs" && <span aria-hidden="true">◫</span>}
+                  <Icon name={tab.kind === "dailyRun" ? "calendar" : tab.kind === "runs" ? "clock" : tab.kind === "paper" ? "page" : "chat"} size={17} />
                   <span>{tab.kind === "chat" ? activeSessionTitle : tab.kind === "paper" ? library.data.documents.find(d => d.id === tab.documentId)?.name || tab.title : tab.title}</span>
                 </button>
                 {tab.kind !== "chat" && (
@@ -298,30 +344,14 @@ export function App() {
                     onClick={() => closeWorkbenchTab(tab.id)}
                     aria-label={`关闭 ${tab.title}`}
                   >
-                    ×
+                    <Icon name="close" size={14} />
                   </button>
                 )}
               </div>
             ))}
           </div>
-            {inspectedRun && (
-              <button
-                type="button"
-                className={`run-status-button status status-${inspectedRun.status}`}
-                onClick={showRunDetails}
-                aria-label={`查看运行详情：${statusLabel(inspectedRun.status)}`}
-                title="查看运行详情"
-              >{statusLabel(inspectedRun.status)}</button>
-            )}
-            <button
-              type="button"
-              className="icon-button"
-              onClick={layout.toggleRight}
-              aria-controls="run-inspector"
-              aria-expanded={layout.rightVisible}
-              aria-label={layout.rightVisible ? (chatDocked ? "隐藏右侧栏" : "隐藏运行检查器") : (chatDocked ? "显示右侧栏" : "显示运行检查器")}
-              title={layout.rightVisible ? "隐藏右侧栏" : "显示右侧栏"}
-            ><SidebarIcon side="right" /></button>
+            <div className="reader-actions" ref={setReaderActions} />
+            {!dockHeader && <>{runStatus}{rightToggle}</>}
           </div>
 
           {appPage === "workspace" && notice && <p className={`notice notice-${notice.kind}`}>{notice.text}</p>}
@@ -334,7 +364,7 @@ export function App() {
           <Suspense fallback={<p>正在加载阅读器…</p>}>{workbenchTabs.filter(t => t.kind === "paper").map(tab => {
             if (tab.kind !== "paper") return null;
             const document = library.data.documents.find(d => d.id === tab.documentId);
-            return document && <div key={tab.id} className="reader-boundary-host" hidden={activeWorkbenchTab?.id !== tab.id}><ReaderErrorBoundary><PaperReader apiKey={apiKey} document={document} active={appPage === "workspace" && activeWorkbenchTab?.id === tab.id} openTranslationRequest={translationRequest.id === document.id ? translationRequest.sequence : 0} toolsVisible={layout.rightVisible && !showRunTools && (!chatDocked || rightPane==="tools")} toolsHost={readerTools} onShowTools={showReaderTools} onReference={addPaperReference} location={referenceLocation?.document_id===document.id ? referenceLocation : null} onProgress={(id,progress) => {library.rememberProgress(id,progress);if(selectedDocument?.id===id)setSelectedDocument(current => current && {...current,progress});}}/></ReaderErrorBoundary></div>;
+            return document && <div key={tab.id} className="reader-boundary-host" hidden={activeWorkbenchTab?.id !== tab.id}><ReaderErrorBoundary><PaperReader apiKey={apiKey} document={document} active={appPage === "workspace" && activeWorkbenchTab?.id === tab.id} openTranslationRequest={translationRequest.id === document.id ? translationRequest.sequence : 0} toolsVisible={layout.rightVisible && !showRunTools && (!chatDocked || rightPane==="tools")} actionsHost={readerActions} toolsHost={readerTools} onShowTools={showReaderTools} onReference={addPaperReference} location={referenceLocation?.document_id===document.id ? referenceLocation : null} onProgress={(id,progress) => {library.rememberProgress(id,progress);if(selectedDocument?.id===id)setSelectedDocument(current => current && {...current,progress});}}/></ReaderErrorBoundary></div>;
           })}</Suspense>
           {activeWorkbenchTab?.kind === "paper" ? null : activeWorkbenchTab?.kind === "dailyRun" ? (
             <DailyRunPanel title={activeWorkbenchTab.title} detail={activeWorkbenchTab.detail} />
@@ -348,18 +378,21 @@ export function App() {
 
         <aside id="run-inspector" className={`run-inspector right-workspace ${chatDocked ? "has-docked-chat" : ""}`} aria-label="右侧栏" hidden={!layout.rightVisible}>
           {layout.rightResizeProps && <SidebarResizeHandle {...layout.rightResizeProps} />}
-          {chatDocked && <div className="right-workspace-tabs" role="tablist" aria-label="右侧栏页面">
+          {chatDocked && <div className="dock-header">
+          <div className="right-workspace-tabs" role="tablist" aria-label="右侧栏页面">
             <div className={`workbench-tab draggable-chat-tab ${rightPane === "chat" ? "active" : ""}`}
               draggable={layout.layoutMode !== "stacked"} onDragStart={beginChatDrag} onDragEnd={endChatDrag}>
               <button ref={rightChatTab} type="button" role="tab" aria-controls="right-chat-panel" aria-selected={rightPane === "chat"} onClick={() => setRightPane("chat")}
                 title={`${activeSessionTitle} · 拖回工作台顶部（Alt+Shift+←）`} aria-keyshortcuts="Alt+Shift+ArrowLeft"
                 onKeyDown={event => {
                   if (event.altKey && event.shiftKey && event.key === "ArrowLeft") { event.preventDefault(); moveChat(false); }
-                }}><span>{activeSessionTitle}</span></button>
+                }}><Icon name="chat" size={17} /><span>{activeSessionTitle}</span></button>
             </div>
             <div className={`workbench-tab ${rightPane === "tools" ? "active" : ""}`}>
-              <button type="button" role="tab" aria-controls="right-tools-panel" aria-selected={rightPane === "tools"} onClick={() => setRightPane("tools")}><span>辅助 / 运行</span></button>
+              <button type="button" role="tab" aria-controls="right-tools-panel" aria-selected={rightPane === "tools"} onClick={() => setRightPane("tools")}><Icon name="activity" size={17} /><span>辅助 / 运行</span></button>
             </div>
+          </div>
+          {runStatus}{rightToggle}
           </div>}
           <div id="right-chat-panel" role="tabpanel" aria-label={activeSessionTitle} ref={setRightChatHost} className="chat-host" hidden={!chatDocked || rightPane !== "chat"} />
           <div id="right-tools-panel" className="right-tools-host" hidden={chatDocked && rightPane !== "tools"}>
@@ -372,7 +405,7 @@ export function App() {
             events={inspectedEvents}
             onCancel={() => void (inspectingDaily ? stopDailyRun() : stopCurrentRun())}
             onRetry={() => void retryCurrentChat()}
-            onOpenRunCenter={() => void openRunCenter()}
+            idleContent={<ContinueReading documents={library.data.documents} onRead={openPaperWithChat} onLibrary={() => navigate("library")} />}
             cancelling={inspectingDaily ? dailyCancelling : isCancelling}
           >
             {showRunTools && <button className="button button-secondary" onClick={() => setShowRunTools(false)}>返回阅读 / 文件详情</button>}
@@ -423,7 +456,7 @@ export function App() {
       </section>
       <section id="app-page-settings" className="application-page" aria-label="设置页面" hidden={appPage !== "settings"}>
         {appPage === "settings" && notice && <p className={`notice notice-${notice.kind}`}>{notice.text}</p>}
-        {settingsOpened && <SettingsPanel apiKey={apiKey} apiKeyDraft={apiKeyDraft} onApiKeyDraftChange={setApiKeyDraft} onApplyApiKey={applyApiKey} keywords={keywords} keywordDraft={keywordDraft} onKeywordDraftChange={setKeywordDraft} onAddKeyword={e => void addDailyKeyword(e)} onRemoveKeyword={word => void removeDailyKeyword(word)} section={settingsSection} onSectionChange={setSettingsSection} onLoadDaily={() => {void loadKeywords().catch(error => setNotice({kind: "error", text: userFacingError(error)}));void loadDailyCenter();}}>
+        {settingsOpened && <SettingsPanel apiKey={apiKey} apiKeyDraft={apiKeyDraft} onApiKeyDraftChange={setApiKeyDraft} onApplyApiKey={applyApiKey} keywords={keywords} keywordDraft={keywordDraft} onKeywordDraftChange={setKeywordDraft} onAddKeyword={e => void addDailyKeyword(e)} onRemoveKeyword={word => void removeDailyKeyword(word)} section={settingsSection} onSectionChange={setSettingsSection} onLoadDaily={loadDailySettings}>
           <DailyPanel daily={daily} />
           {dailyCurrentRun && <div className="settings-run-inspector"><RunInspector embedded run={dailyCurrentRun} events={dailyRunEvents} onCancel={() => void stopDailyRun()} onRetry={() => void startDailyAction("retry")} onOpenRunCenter={() => void openRunCenter()} cancelling={dailyCancelling}/></div>}
         </SettingsPanel>}

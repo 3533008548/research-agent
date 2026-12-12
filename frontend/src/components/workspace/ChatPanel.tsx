@@ -1,5 +1,6 @@
 import { useLayoutEffect, useMemo, useRef } from "react";
 
+import { Icon } from "../Icon";
 import { ChatMessage } from "../ChatMessage";
 import { CitationPreview } from "./CitationPreview";
 import { ResearchWorkbench } from "../ResearchWorkbench";
@@ -8,6 +9,13 @@ import type { ResearchScope } from "../../types";
 import { useChatScroll } from "../../hooks/useChatScroll";
 import { parsePaperLocation, paperCitationDefinitions, paperReferenceLink, type PaperLocation } from "../../lib/library";
 import type { useConversation } from "../../hooks/useConversation";
+
+const starters = [
+  { icon: "search", label: "检索文献", prompt: "请检索与「研究主题」相关的代表性论文，按研究方法分类并附上出处。" },
+  { icon: "book", label: "精读论文", prompt: "请精读「论文标题或附件」，解释研究问题、关键假设、方法和实验局限。" },
+  { icon: "compare", label: "对比方法", prompt: "请对比「方法 A 和方法 B」的前提条件、性能、局限和适用场景。" },
+  { icon: "flask", label: "验证假设", prompt: "请针对「研究假设」寻找支持证据和反例，并设计一项可验证的实验。" },
+] as const;
 
 export function ChatPanel({
   apiKey, conversation, isLoading, onLocateReference, onRemoveReference, comparing, onToggleCompare,
@@ -52,6 +60,21 @@ export function ChatPanel({
     if (mode === "research") researchRef.current?.scrollIntoView({ block: "start" });
   }, [mode, activeSessionId]);
 
+  const welcome = !isLoading && !messages.length && mode === "chat";
+  const sendLabel = canSteerCurrentRun ? "发送补充" : isSending ? "任务进行中…" : mode === "research" ? "开始研究" : "发送";
+
+  function insertStarter(prompt: string) {
+    const prefix = draft ? draft + "\n" : "";
+    setDraft(prefix + prompt);
+    const input = textareaRef.current;
+    input?.focus();
+    requestAnimationFrame(() => {
+      if (input?.value === prefix + prompt) {
+        input.setSelectionRange(prefix.length + prompt.indexOf("「") + 1, prefix.length + prompt.indexOf("」"));
+      }
+    });
+  }
+
   const hasReferences = paperReferences.length > 0;
   const hasInput = Boolean(draft.trim()) || (Boolean(attachment) && !hasReferences);
   const blockedMode = (canSteerCurrentRun && (Boolean(attachment) || hasReferences))
@@ -68,7 +91,7 @@ export function ChatPanel({
   }, [messages]);
   return (
       <>
-        <div className="message-list" ref={messageListRef} aria-live="polite" onClick={event => {
+        <div className={welcome ? "message-list chat-welcome" : "message-list"} ref={messageListRef} aria-live="polite" onClick={event => {
           const href = (event.target as Element).closest("a")?.getAttribute("href");
           const location = href && parsePaperLocation(href);
           if (location) {
@@ -83,8 +106,10 @@ export function ChatPanel({
             transcript
           ) : mode === "chat" ? (
             <div className="empty-state">
-              <h2>{activeSessionId ? "从一个研究问题、论文或假设开始。" : "新建一个会话，开始研究。"}</h2>
-              <p>{activeSessionId ? "在输入框中选择对话或多 Agent 研究。" : "展开左侧会话栏，点击“新建会话”。"}</p>
+              <h2>今天想研究什么？</h2>
+              {!activeSessionId && <button type="button" className="button button-primary" onClick={() => void conversation.startSession()}>
+                开始新对话
+              </button>}
             </div>
           ) : null}
           {mode === "research" && <div ref={researchRef} className="chat-research">
@@ -139,7 +164,7 @@ export function ChatPanel({
             }}
             placeholder={canSteerCurrentRun
               ? "补充当前任务的约束、线索或更正…"
-              : mode === "research" ? "输入研究问题，开始多 Agent 研究…" : "提出问题，开始对话…"}
+              : mode === "research" ? "输入研究问题，开始多 Agent 研究…" : hasReferences ? "针对所选内容提问…" : "提出研究问题，或添加论文、图片…"}
             rows={1}
             disabled={(!canSteerCurrentRun && isSending) || !activeSessionId}
           />
@@ -148,21 +173,27 @@ export function ChatPanel({
               <button
                 className="button button-secondary"
                 type="button"
+                title="添加 PDF / 图片"
+                aria-label={isUploading ? "上传中…" : "添加 PDF / 图片"}
                 onClick={() => uploadInputRef.current?.click()}
                 disabled={isSending || isUploading}
               >
-                {isUploading ? "上传中…" : "添加 PDF / 图片"}
+                <Icon name="clip" /><span>{isUploading ? "上传中…" : "添加附件"}</span>
               </button>
-              <select
-                aria-label="任务类型"
-                value={mode}
-                onChange={(event) => setMode(event.target.value as ResearchMode)}
-                disabled={isSending}
-              >
-                {(["chat", "research"] as const).map((item) => (
-                  <option key={item} value={item}>{modeLabel(item)}</option>
-                ))}
-              </select>
+              <label className="task-mode">
+                <Icon name={mode === "research" ? "flask" : "chat"} size={16} />
+                <select
+                  aria-label="任务类型"
+                  value={mode}
+                  onChange={(event) => setMode(event.target.value as ResearchMode)}
+                  disabled={isSending}
+                >
+                  {(["chat", "research"] as const).map((item) => (
+                    <option key={item} value={item}>{modeLabel(item)}</option>
+                  ))}
+                </select>
+                <Icon name="chevron" size={13} />
+              </label>
             </div>
             <div className="composer-actions">
               {isSending && currentRun && !["completed", "cancelled", "failed"].includes(currentRun.status) && (
@@ -178,11 +209,13 @@ export function ChatPanel({
               )}
               <button
                 ref={sendButtonRef}
-                className="button button-primary"
+                className={mode === "chat" && !isSending ? "button button-primary send-icon" : "button button-primary"}
+                aria-label={sendLabel}
+                title={sendLabel}
                 type="submit"
                 disabled={!hasInput || !activeSessionId || isUploading || (isSending && !canSteerCurrentRun) || blockedMode}
               >
-                {canSteerCurrentRun ? "发送补充" : isSending ? "任务进行中…" : mode === "research" ? "开始研究" : "发送"}
+                {mode === "chat" && !isSending ? <Icon name="up" size={21} /> : sendLabel}
               </button>
             </div>
           </div>
@@ -220,6 +253,15 @@ export function ChatPanel({
             </p>
           )}
         </form>
+        {welcome && activeSessionId && !hasReferences && (
+          <div className="quick-tasks">
+            {starters.map(({ icon, label, prompt }) => (
+              <button type="button" key={label} title={prompt} disabled={isSending} onClick={() => insertStarter(prompt)}>
+                <Icon name={icon} size={16} />{label}
+              </button>
+            ))}
+          </div>
+        )}
       </>
   );
 }

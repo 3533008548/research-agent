@@ -220,7 +220,7 @@ export function useWorkspaceLayout(active = true) {
     "--right-width": `${widths.rightWidth}px`,
   } as CSSProperties;
   return {
-    workspaceRef, workspaceStyle, layoutMode: widths.mode,
+    workspaceRef, workspaceStyle, viewportWidth, layoutMode: widths.mode,
     leftVisible, rightVisible, leftWidth: widths.leftWidth, rightWidth: widths.rightWidth,
     chatDocked: preferences.chatPlacement === "right", setChatDocked,
     toggleLeft, toggleRight, showRight,

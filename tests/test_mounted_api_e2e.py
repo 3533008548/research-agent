@@ -751,6 +751,72 @@ class TestMountedFastAPIClientE2E(unittest.TestCase):
         self.assertEqual(len(self._state()["calls"]), 1)
         self.assertEqual(cancelled, [])
 
+    def test_workspace_shortcuts_preserve_draft_without_sending(self) -> None:
+        page = self.page
+        page.set_viewport_size({"width": 1440, "height": 900})
+        page.locator(".session-item.active").wait_for()
+        message = page.get_by_label("消息", exact=True)
+        message.fill("这是原有草稿")
+        page.get_by_role("button", name="检索文献", exact=True).click()
+        page.wait_for_function("""() => {
+          const el = document.activeElement;
+          return el instanceof HTMLTextAreaElement &&
+            el.value.substring(el.selectionStart, el.selectionEnd) === '研究主题';
+        }""")
+        draft = message.input_value()
+        self.assertTrue(draft.startswith("这是原有草稿\n"))
+        page.keyboard.press("Alt+n")
+        page.wait_for_function("document.querySelectorAll('.session-item').length === 2")
+        self.assertEqual(message.input_value(), "")
+        page.get_by_role("button", name="搜索会话", exact=True).click()
+        search = page.get_by_role("searchbox", name="搜索会话")
+        search.fill("浏览器 E2E 会话")
+        page.locator(".session-item").click()
+        search.press("Escape")
+        page.get_by_role("button", name="每日检索", exact=True).click()
+        page.locator(".daily-settings").wait_for()
+        self.assertEqual(page.locator(".app-navigation").count(), 1)
+        page.get_by_role("button", name="工作台", exact=True).click()
+        self.assertEqual(message.input_value(), draft)
+        self.assertEqual(self._state()["calls"], [])
+
+    def test_continue_reading_restores_page_and_supports_find_in_docked_view(self) -> None:
+        import fitz
+        page = self.page
+        page.set_viewport_size({"width": 1600, "height": 900})
+        url = f"{self.base_url}/api/v1/library/documents"
+        with fitz.open() as document:
+            for text in ("First page", "Saved position", "Search result"):
+                document.new_page().insert_text((50, 80), text)
+            uploaded = page.request.post(url, multipart={
+                "file": {"name": "resume.pdf", "mimeType": "application/pdf", "buffer": document.tobytes()},
+            })
+        self.assertEqual(uploaded.status, 201)
+        saved = page.request.patch(f"{url}/{uploaded.json()['id']}", data={"progress": {"page": 2, "fit": "width"}})
+        self.assertTrue(saved.ok)
+        page.reload()
+        page.locator(".session-item.active").wait_for()
+        message = page.get_by_label("消息", exact=True)
+        message.fill("保留讨论草稿")
+        page.locator(".resume-paper").filter(has_text="resume.pdf").click()
+        page.locator(".textLayer").get_by_text("Saved position").wait_for()
+        self.assertEqual(page.get_by_label("页码", exact=True).input_value(), "2")
+        self.assertTrue(page.locator(".pdf-viewport").evaluate("el => el.scrollWidth <= el.clientWidth + 1"))
+        toggle = page.get_by_role("button", name="展开或收起论文查找")
+        toggle.click()
+        query = page.get_by_label("在论文中查找", exact=True)
+        query.fill("Search result")
+        query.press("Enter")
+        page.locator(".textLayer").get_by_text("Search result").wait_for()
+        query.press("Escape")
+        self.assertEqual(toggle.get_attribute("aria-expanded"), "false")
+        self.assertEqual(page.get_by_label("页码", exact=True).input_value(), "3")
+        page.get_by_role("button", name="整页", exact=True).click()
+        page.get_by_role("button", name="适应宽度", exact=True).click()
+        page.get_by_role("button", name="查看译文", exact=True).wait_for()
+        self.assertEqual(message.input_value(), "保留讨论草稿")
+        self.assertEqual(self._state()["calls"], [])
+
     def test_reader_chunk_failure_keeps_workbench_and_recovers_after_reload(self) -> None:
         import fitz
         with fitz.open() as document:

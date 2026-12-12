@@ -1,4 +1,5 @@
 import { TranslatedPage } from "./TranslatedPage";
+import { Icon } from "../Icon";
 import { usePaperTranslation } from "./usePaperTranslation";
 import { lazy, Suspense, useEffect, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
@@ -36,6 +37,7 @@ type Props = {
   active: boolean;
   openTranslationRequest: number;
   toolsHost: HTMLElement | null;
+  actionsHost: HTMLElement | null;
   toolsVisible: boolean;
   onShowTools: (translation?: boolean) => void;
   onReference: (reference: PaperReference) => void;
@@ -47,6 +49,7 @@ export function PaperReader({
   document: doc,
   active,
   toolsHost,
+  actionsHost,
   openTranslationRequest,
   toolsVisible,
   onShowTools,
@@ -66,6 +69,8 @@ export function PaperReader({
   const [pan, setPan] = useState(false),
     [space, setSpace] = useState(false),
     [anchor, setAnchor] = useState<NoteAnchor | null>(null);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const searchButton = useRef<HTMLButtonElement>(null);
   const [areaMode, setAreaMode] = useState(false);
   const [areaBox, setAreaBox] = useState<NoteAnchor["rects"][number] | null>(null);
   const areaStart = useRef<{ x: number; y: number; page: number; pointer: number } | null>(null);
@@ -535,13 +540,13 @@ export function PaperReader({
     >
       <div className="reader-toolbar">
         <button
-          disabled={page <= 1}
+          aria-label="上一页" title="上一页" disabled={page <= 1}
           onClick={() => {
             setPage((p) => p - 1);
             setAnchor(null);
           }}
         >
-          上一页
+          <Icon name="left" size={16} />
         </button>
         <label>
           <input
@@ -560,17 +565,17 @@ export function PaperReader({
           / {doc.pages}
         </label>
         <button
-          disabled={page >= doc.pages}
+          aria-label="下一页" title="下一页" disabled={page >= doc.pages}
           onClick={() => {
             setPage((p) => p + 1);
             setAnchor(null);
           }}
         >
-          下一页
+          <Icon name="right" size={16} />
         </button>
         <span className="toolbar-divider" />
         <button aria-label="缩小" onClick={() => zoom(effectiveScale - 0.1)}>
-          −
+          <Icon name="minus" size={16} />
         </button>
         <label>
           <input
@@ -584,39 +589,48 @@ export function PaperReader({
           %
         </label>
         <button aria-label="放大" onClick={() => zoom(effectiveScale + 0.1)}>
-          ＋
+          <Icon name="plus" size={16} />
         </button>
         <button aria-pressed={fit === "width"} onClick={() => setFit("width")}>
-          适应宽度
+          <Icon name="width" size={16} />适应宽度
         </button>
         <button aria-pressed={fit === "page"} onClick={() => setFit("page")}>
           整页
         </button>
+        <span className="toolbar-divider" />
         <button aria-pressed={pan} onClick={() => {setAreaMode(false);setPan(p => !areaMode && !p);}}>
-          {pan ? "手形拖动" : "选择文字"}
+          <Icon name="cursor" size={16} />{pan ? "手形拖动" : "选择文字"}
         </button>
         <button aria-pressed={areaMode} onClick={() => {setPan(false);setAreaMode(v=>!v);}}>
-          框选引用
+          <Icon name="crop" size={16} />框选引用
         </button>
+        <button type="button" ref={searchButton} className="reader-find-toggle" title="在论文中查找"
+          aria-label="展开或收起论文查找" aria-expanded={searchOpen} onClick={() => setSearchOpen(!searchOpen)}>
+          <Icon name="search" />
+        </button>
+        <button type="button" onClick={() => void newNote()}><Icon name="note" size={16} />随手记</button>
       </div>
-      <form
+      {searchOpen && <form
         className="reader-search"
+        onKeyDown={event => {
+          if (event.key === "Escape") { setSearchOpen(false); searchButton.current?.focus(); }
+        }}
         onSubmit={(e) => {
           e.preventDefault();
           void search();
         }}
       >
         <input
-          aria-label="在论文中查找"
+          autoFocus aria-label="在论文中查找"
           value={find}
           onChange={(e) => setFind(e.target.value)}
           placeholder="查找论文文字"
         />
         <button disabled={finding}>{finding ? "查找中…" : "查找"}</button>
-        <button type="button" onClick={() => void newNote()}>
-          随手记
+        <button type="button" aria-label="关闭查找" onClick={() => { setSearchOpen(false); searchButton.current?.focus(); }}>
+          <Icon name="close" size={15} />
         </button>
-      </form>
+      </form>}
       {error && (
         <p role="alert" className="notice notice-error">
           {error}
@@ -780,13 +794,14 @@ export function PaperReader({
       </aside>, toolsHost)}
       <div className="reader-selection">
         <span>
+          <Icon name="quote" size={16} />
           {rendering
             ? "正在渲染…"
             : anchor
               ? `第 ${anchor.page} 页 · ${anchor.quote ? "已选 "+anchor.quote.length+" 字" : "已选区域"}`
               : "选中文字或框选图表，可在会话中引用"}
         </span>
-        <button disabled={translation.busy} aria-pressed={showingTranslation} onClick={() => {
+        {active && actionsHost && createPortal(<button className="translate-button" disabled={translation.busy} aria-pressed={showingTranslation} onClick={() => {
           if (!showingTranslation) {
             setTextView(false);
             onShowTools(true);
@@ -794,9 +809,9 @@ export function PaperReader({
           }
           setBilingual(!showingTranslation);
           setHoveredId("");
-        }}>{showingTranslation ? "收起译文" : "查看译文"}</button>
+        }}><Icon name="translate" />{showingTranslation ? "收起译文" : "查看译文"}</button>, actionsHost)}
         <button disabled={!anchor} onClick={() => void newNote(anchor)}>
-          添加批注
+          <Icon name="annotate" size={16} />添加批注
         </button>
       </div>
       {active &&
