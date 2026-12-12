@@ -68,15 +68,17 @@ class TestRunActivity(unittest.TestCase):
             store = ResearchProjects(path)
             try:
                 project = store.create("research-a", "deleted-session", "PRIVATE_QUESTION")
+                purposes = ["核对原文是否支持当前结论", "寻找反例或相互矛盾的证据"]
                 for index, role in enumerate(("researcher1", "researcher2")):
                     job = dict(project_id="research-a", job_id=f"job{index}", role=role, version=1, attempts=1)
-                    store.record_activity(job, dict(type="tool_started", tool="read_pdf", call_id=f"call{index}", arguments="PRIVATE_ARGUMENT"))
+                    store.record_activity(job, dict(type="tool_started", tool="read_pdf", call_id=f"call{index}", purpose=purposes[index], arguments="PRIVATE_ARGUMENT"))
                 self.assertGreater(store.get("research-a")["updated_at"], project["updated_at"])
             finally:
                 store.close()
             store = ResearchProjects(path)
             try:
                 events = store.activity("research-a")
+                self.assertEqual([e["purpose"] for e in events], purposes)
                 self.assertEqual([e["agent"] for e in events], ["researcher1", "researcher2"])
                 self.assertEqual([e["call_id"] for e in events], ["call0", "call1"])
                 self.assertNotIn("PRIVATE", json.dumps(events))
@@ -85,7 +87,7 @@ class TestRunActivity(unittest.TestCase):
 
     def test_cancelled_tool_is_not_success_and_unknown_payload_is_dropped(self):
         event = graph_activity_event({"type": "tool_failed", "tool": "read_pdf", "call_id": "a",
-            "error_type": "RequestCancelledError", "result": "PRIVATE"})
+            "error_type": "RequestCancelledError", "purpose": "PRIVATE_FREE_TEXT", "result": "PRIVATE"})
         self.assertEqual(public_sse_event(event)["status"], "cancelled")
         self.assertNotIn("PRIVATE", json.dumps(event))
         self.assertIsNone(graph_activity_event({"type": "private_thought", "text": "PRIVATE"}))

@@ -56,6 +56,7 @@ export interface RunEvent {
   verification_round?: number;
   id?: string | number;
   call_id?: string;
+  purpose?: string;
   agent?: string;
   job_id?: string;
   version?: number;
@@ -138,14 +139,6 @@ export interface ResearchProject {
   evidence: Array<{ id: string; stable_id: string; source: string; excerpt: string }>;
   budget: { max_calls: number; calls: number; max_tokens: number; tokens: number };
   jobs?: Array<{ job_id: string; role: string; state: string; version: number; attempts?: number; result?: { error?: string }; payload: { question?: string; gap?: string } }>;
-}
-
-export interface Paper {
-  paper_id: string;
-  title: string;
-  chunks: number;
-  indexed_at: string;
-  relation_count: number;
 }
 
 export interface WorkspaceUpload {

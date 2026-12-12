@@ -1,0 +1,362 @@
+{
+  "schema_version": 1,
+  "description": "Fresh English passage-retrieval cases for reranking. Two questions per local PDF. Labels use the title and chunk index produced by the repository indexer. Alternative answer passages may exist.",
+  "rebuild": "Place the listed PDFs in an isolated runtime under primary/papers. Run python -m scripts.reindex_local_papers --data-dir <runtime> --max-pages 20. Evaluate with python -m scripts.run_rag_retrieval_eval --cases evals/fixtures/rag_rerank_fresh_en.json --data-dir <runtime> --collection papers_e5 --model intfloat/multilingual-e5-small --max-length 512 --mode hybrid, with and without --reranker.",
+  "corpus": [
+    {
+      "file": "FlexTAS_Flexible_Gating_Control_for_Enhanced_Time-Sensitive_Networking_Deployment.pdf",
+      "sha256": "d470579f90da23ff320c5e6589ec68d4bba6f0269650e76c43f4cc990d2919c4",
+      "indexed_title": "FlexTAS: Flexible Gating Control for Enhanced Time-Sensitive Networking Deployment",
+      "indexed_pages": 11,
+      "paper_title": "FlexTAS: Flexible Gating Control for Enhanced Time-Sensitive Networking Deployment"
+    },
+    {
+      "file": "FooDog_Empower_TSN_for_Efficient_Policing.pdf",
+      "sha256": "dad671a5f8a2c04a30509fa445b00d34a4a4caa9016ff4e6fe6bcc7a3936c79f",
+      "indexed_title": "FooDog: Empower TSN for Efficient Policing",
+      "indexed_pages": 15,
+      "paper_title": "FooDog: Empower TSN for Efficient Policing"
+    },
+    {
+      "file": "Gartner_2022_Incremental_Reconfiguration_TSN.pdf",
+      "sha256": "a7f2c04eea6b4ffada456042dac350122a111363b3c135c1e18b7c6b98a8a8f1",
+      "indexed_title": "On the Incremental Reconfiguration of Time-sensitive Networks at Runtime Gärtner, Christoph; Rizk, Amr; Koldehofe, Boris; Guillaume, René; Kundel, Ralf; Steinmetz, Ralf",
+      "indexed_pages": 10,
+      "paper_title": "On the Incremental Reconfiguration of Time-sensitive Networks at Runtime"
+    },
+    {
+      "file": "Grigorjew_2021_ML_Assisted_Latency_Assignments.pdf",
+      "sha256": "ccfdbbf3cc90a8e249244a2ec6288c39ebeffd3c4eb8cf7cc80347d328cde176",
+      "indexed_title": "ML-Assisted Latency Assignments in Time-Sensitive Networking",
+      "indexed_pages": 9,
+      "paper_title": "ML-Assisted Latency Assignments in Time-Sensitive Networking"
+    },
+    {
+      "file": "Liu_2026_LATA_Seamless_WiFi_Roaming.pdf",
+      "sha256": "03eb2b0b52e9c481ce0d220f0cc84a70fec8753779c163f571bdaabe0c1b1deb",
+      "indexed_title": "IEEE SYSTEMS, MAN AND CYBERNETICS SOCIETY SECTION",
+      "indexed_pages": 19,
+      "paper_title": "Predictable Latency-Aware Traffic Allocation for Seamless Wi-Fi Roaming in TSN Industrial IoT"
+    },
+    {
+      "file": "Miserez_2025_Optimizing_Queueing_Delay_Budgets.pdf",
+      "sha256": "5e855bb9c8643a5e968d374233a173aff3669ad045571bc2239cc0977195e06c",
+      "indexed_title": "Optimizing Queueing Delay Budgets in DetNets based on Strict Priority Queueing",
+      "indexed_pages": 7,
+      "paper_title": "Optimizing Queueing Delay Budgets in DetNets based on Strict Priority Queueing"
+    },
+    {
+      "file": "Oliver_2018_Array_Theory_GCL.pdf",
+      "sha256": "e429554ff867e679649a5d726f12c8148dde7fcc6f093b9cddc64f47cae6ba1f",
+      "indexed_title": "serna_rtas18",
+      "indexed_pages": 12,
+      "paper_title": "IEEE 802.1Qbv Gate Control List Synthesis using Array Theory Encoding"
+    },
+    {
+      "file": "Rodriguez_Martin_2026_5G_Latency_Jitter_TAS_Empirical.pdf",
+      "sha256": "4fcdc25b39c6814a06c1dc3c5fb2577f9de5d50ceaeaba12705f067d48543510",
+      "indexed_title": "Impact of 5G Latency and Jitter on TAS Scheduling in a 5G-TSN Network: An Empirical Study",
+      "indexed_pages": 17,
+      "paper_title": "Impact of 5G Latency and Jitter on TAS Scheduling in a 5G-TSN Network: An Empirical Study"
+    },
+    {
+      "file": "Seliem_2026_M_FRER.pdf",
+      "sha256": "ec2cc430a6e3c209e33b5160e3923b239d1f5f5642d46fbd7e06a6f2f30d715d",
+      "indexed_title": "M-FRER: A Multi-Connectivity Framework for Reliable and Deterministic 5G&#x2013;TSN Integration",
+      "indexed_pages": 17,
+      "paper_title": "M-FRER: A Multi-Connectivity Framework for Reliable and Deterministic 5G–TSN Integration"
+    },
+    {
+      "file": "Srinivasan_2024_TAS_Schedule_Abstraction_Graphs.pdf",
+      "sha256": "2bce17b8cbee040fb516becaff3ff488390a8f4155cafb14eafc767146d5cb30",
+      "indexed_title": "Analysis of TSN Time-Aware Shapers Using Schedule Abstraction Graphs",
+      "indexed_pages": 20,
+      "paper_title": "Analysis of TSN Time-Aware Shapers Using Schedule Abstraction Graphs"
+    },
+    {
+      "file": "TSN-Prober_Empowering_TSN_for_Microsecond-Level_and_Lightweight_Topology_Monitoring.pdf",
+      "sha256": "9488ec5a930dbbcb4ac4a53e06a3fa8494cad3c7e0b7c41dea6abd29129274f5",
+      "indexed_title": "TSN-Prober: Empowering TSN for Microsecond-Level and Lightweight Topology Monitoring",
+      "indexed_pages": 16,
+      "paper_title": "TSN-Prober: Empowering TSN for Microsecond-Level and Lightweight Topology Monitoring"
+    },
+    {
+      "file": "Wang_Time_Synchronization_5G_TSN.pdf",
+      "sha256": "6d17c8e8107a8a3755ddd89b19ceb81be95d954fcc602220cbe35bb6b44c074b",
+      "indexed_title": "Wang Time Synchronization 5G TSN",
+      "indexed_pages": 11,
+      "paper_title": "Time Synchronization for 5G and TSN Integrated Networking"
+    }
+  ],
+  "cases": [
+    {
+      "id": "F01",
+      "query": "Under what condition can FlexTAS leave some gates open without making transmission timing unpredictable?",
+      "labels": [
+        {
+          "paper_title": "FlexTAS: Flexible Gating Control for Enhanced Time-Sensitive Networking Deployment",
+          "chunk_index": 0,
+          "text_contains": "as long as nonoverlap reserved time slots are guaranteed"
+        }
+      ]
+    },
+    {
+      "id": "F02",
+      "query": "Which parts of the topology does the FlexTAS agent see when choosing an action on a large network?",
+      "labels": [
+        {
+          "paper_title": "FlexTAS: Flexible Gating Control for Enhanced Time-Sensitive Networking Deployment",
+          "chunk_index": 33,
+          "text_contains": "neighbor nodes within a distance of 2 from the current node"
+        }
+      ]
+    },
+    {
+      "id": "F03",
+      "query": "How is the per-stream gate organized to save switch memory while policing frames?",
+      "labels": [
+        {
+          "paper_title": "FooDog: Empower TSN for Efficient Policing",
+          "chunk_index": 0,
+          "text_contains": "a two-stage structure and a dual-engine policing mechanism"
+        }
+      ]
+    },
+    {
+      "id": "F04",
+      "query": "How much time elapses on the FooDog prototype before it decides whether to drop an arriving frame?",
+      "labels": [
+        {
+          "paper_title": "FooDog: Empower TSN for Efficient Policing",
+          "chunk_index": 56,
+          "text_contains": "4 clock cycles or 32 ns"
+        }
+      ]
+    },
+    {
+      "id": "F05",
+      "query": "Which stream admission decisions can an incremental TAS reconfiguration handle online?",
+      "labels": [
+        {
+          "paper_title": "On the Incremental Reconfiguration of Time-sensitive Networks at Runtime Gärtner, Christoph; Rizk, Amr; Koldehofe, Boris; Guillaume, René; Kundel, Ralf; Steinmetz, Ralf",
+          "chunk_index": 3,
+          "text_contains": "admissibility of new or changed streams that may possess individual deadlines"
+        }
+      ]
+    },
+    {
+      "id": "F06",
+      "query": "At what fraction of queried flexcurve values does incremental lookup still beat the standard method?",
+      "labels": [
+        {
+          "paper_title": "On the Incremental Reconfiguration of Time-sensitive Networks at Runtime Gärtner, Christoph; Rizk, Amr; Koldehofe, Boris; Guillaume, René; Kundel, Ralf; Steinmetz, Ralf",
+          "chunk_index": 34,
+          "text_contains": "accessing up to 23%"
+        }
+      ]
+    },
+    {
+      "id": "F07",
+      "query": "What is the learning target at each hop in the distributed reservation study?",
+      "labels": [
+        {
+          "paper_title": "ML-Assisted Latency Assignments in Time-Sensitive Networking",
+          "chunk_index": 0,
+          "text_contains": "conﬁguration of per-hop latency guarantees in a distributed resource reservation process"
+        }
+      ]
+    },
+    {
+      "id": "F08",
+      "query": "Which learned latency assignment policy had the highest average network capacity, and how high was it?",
+      "labels": [
+        {
+          "paper_title": "ML-Assisted Latency Assignments in Time-Sensitive Networking",
+          "chunk_index": 41,
+          "text_contains": "DQN outperforms all other models with an average network capacity of 92.8%"
+        }
+      ]
+    },
+    {
+      "id": "F09",
+      "query": "What two sources of MAC service delay does the AGV roaming model distinguish at the terminal and the access point?",
+      "labels": [
+        {
+          "paper_title": "IEEE SYSTEMS, MAN AND CYBERNETICS SOCIETY SECTION",
+          "chunk_index": 26,
+          "text_contains": "terminal-side MAC queueing behavior of the AGV under finite buffer constraints"
+        }
+      ]
+    },
+    {
+      "id": "F10",
+      "query": "Which traffic delivery modes can an industrial vehicle choose between when roaming with two wireless links?",
+      "labels": [
+        {
+          "paper_title": "IEEE SYSTEMS, MAN AND CYBERNETICS SOCIETY SECTION",
+          "chunk_index": 35,
+          "text_contains": "SL denotes single- link transmission"
+        },
+        {
+          "paper_title": "IEEE SYSTEMS, MAN AND CYBERNETICS SOCIETY SECTION",
+          "chunk_index": 15,
+          "text_contains": "adaptive switching among single-link transmission, load balancing, and redundancy modes"
+        }
+      ]
+    },
+    {
+      "id": "F11",
+      "query": "How do fixed per-queue budgets spare already admitted DetNet flows from another network calculus check?",
+      "labels": [
+        {
+          "paper_title": "Optimizing Queueing Delay Budgets in DetNets based on Strict Priority Queueing",
+          "chunk_index": 3,
+          "text_contains": "flows do not require re-evaluation once admitted"
+        }
+      ]
+    },
+    {
+      "id": "F12",
+      "query": "Why does the strict-priority budget optimizer allocate more delay when traffic becomes burstier?",
+      "labels": [
+        {
+          "paper_title": "Optimizing Queueing Delay Budgets in DetNets based on Strict Priority Queueing",
+          "chunk_index": 26,
+          "text_contains": "larger bursts increase the HD between the arrival and service curves"
+        }
+      ]
+    },
+    {
+      "id": "F13",
+      "query": "Why is a clock precision term subtracted from the deadline in the array-theory gate schedule?",
+      "labels": [
+        {
+          "paper_title": "serna_rtas18",
+          "chunk_index": 27,
+          "text_contains": "compensate the possible synchronization error between the two nodes"
+        }
+      ]
+    },
+    {
+      "id": "F14",
+      "query": "What solver time limit was used when measuring how synthesis scales with gate windows per port?",
+      "labels": [
+        {
+          "paper_title": "serna_rtas18",
+          "chunk_index": 36,
+          "text_contains": "The timeout for the solver was set to 40 hours"
+        }
+      ]
+    },
+    {
+      "id": "F15",
+      "query": "What happens when a pairwise wireless reliability estimate falls outside the feasible probability bounds?",
+      "labels": [
+        {
+          "paper_title": "M-FRER: A Multi-Connectivity Framework for Reliable and Deterministic 5G&#x2013;TSN Integration",
+          "chunk_index": 20,
+          "text_contains": "projected onto the admissible interval"
+        }
+      ]
+    },
+    {
+      "id": "F16",
+      "query": "What reliability or cost events cause the multi-connectivity controller to recompute a replication policy?",
+      "labels": [
+        {
+          "paper_title": "M-FRER: A Multi-Connectivity Framework for Reliable and Deterministic 5G&#x2013;TSN Integration",
+          "chunk_index": 32,
+          "text_contains": "when the measured cost exceeds the budget"
+        }
+      ]
+    },
+    {
+      "id": "F17",
+      "query": "In a schedule abstraction graph for a switch, what does traversing a packet-labelled edge represent?",
+      "labels": [
+        {
+          "paper_title": "Analysis of TSN Time-Aware Shapers Using Schedule Abstraction Graphs",
+          "chunk_index": 19,
+          "text_contains": "models the transmission of the packet Pi when in system state"
+        }
+      ]
+    },
+    {
+      "id": "F18",
+      "query": "What features of a TSN switch prevent direct reuse of the original job-scheduling abstraction graph?",
+      "labels": [
+        {
+          "paper_title": "Analysis of TSN Time-Aware Shapers Using Schedule Abstraction Graphs",
+          "chunk_index": 20,
+          "text_contains": "existence of FIFO queues and TAS in TSN switches"
+        }
+      ]
+    },
+    {
+      "id": "F19",
+      "query": "Why can TSN-Prober skip some switches and still see every link, and when does this shortcut save little?",
+      "labels": [
+        {
+          "paper_title": "TSN-Prober: Empowering TSN for Microsecond-Level and Lightweight Topology Monitoring",
+          "chunk_index": 27,
+          "text_contains": "Since each link has at least one endpoint in this set"
+        }
+      ]
+    },
+    {
+      "id": "F20",
+      "query": "How long did one full topology observation take on the monitoring prototype and what bandwidth did it require?",
+      "labels": [
+        {
+          "paper_title": "TSN-Prober: Empowering TSN for Microsecond-Level and Lightweight Topology Monitoring",
+          "chunk_index": 1,
+          "text_contains": "about 100 µs under a 10 Kbps monitoring-bandwidth budget"
+        }
+      ]
+    },
+    {
+      "id": "F21",
+      "query": "What empirical quantile did the 5G-TAS testbed use for the radio delay budget, and what budget did it yield?",
+      "labels": [
+        {
+          "paper_title": "Impact of 5G Latency and Jitter on TAS Scheduling in a 5G-TSN Network: An Empirical Study",
+          "chunk_index": 56,
+          "text_contains": "The 99.9th percentile is just below 15 ms"
+        }
+      ]
+    },
+    {
+      "id": "F22",
+      "query": "In the empirical TAS study, which two schedule parameters should be retuned together after the radio delay distribution changes?",
+      "labels": [
+        {
+          "paper_title": "Impact of 5G Latency and Jitter on TAS Scheduling in a 5G-TSN Network: An Empirical Study",
+          "chunk_index": 69,
+          "text_contains": "the transmission window WSL,DC should be resized"
+        }
+      ]
+    },
+    {
+      "id": "F23",
+      "query": "Why can a successful HARQ retransmission still leave the PTP receiver with the wrong timestamp?",
+      "labels": [
+        {
+          "paper_title": "Wang Time Synchronization 5G TSN",
+          "chunk_index": 21,
+          "text_contains": "correct timestamp is discarded due to synchronization sequence ID mismatches"
+        }
+      ]
+    },
+    {
+      "id": "F24",
+      "query": "In the 5G clock synchronization simulation, how often were Sync and peer delay measurements performed?",
+      "labels": [
+        {
+          "paper_title": "Wang Time Synchronization 5G TSN",
+          "chunk_index": 27,
+          "text_contains": "Sync interval 0.125s Peer delay measurement interval 1s"
+        }
+      ]
+    }
+  ]
+}

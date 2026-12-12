@@ -70,7 +70,7 @@ jobs:
           tests.test_paper_scope tests.test_paper_selections
           tests.test_ci_test_coverage tests.test_llm_diagnostics
           tests.test_error_diagnostics_contract tests.test_user_profile tests.test_run_dispatcher
-          tests.test_desktop_library tests.test_removed_research_documents
+          tests.test_desktop_library tests.test_translation_page_flow tests.test_removed_research_documents
           tests.test_run_activity tests.test_verification_policy -v
 
       - name: Run offline release quality gate
@@ -144,39 +144,7 @@ jobs:
           npm run build
 
       - name: Run browser regressions
-        run: python -m unittest tests.test_run_dispatcher tests.test_mounted_api_e2e -v
-
-  container-smoke:
-    name: Docker build and health check
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Build image
-        run: docker build --tag research-agent:ci .
-
-      - name: Start FastAPI workbench and wait for health endpoint
-        run: |
-          docker run --detach --name research-agent-ci --publish 7860:7860 \
-            --env DEEPSEEK_API_KEY=ci-test-key \
-            --env APP_DATA_DIR=/tmp/ci-runtime \
-            research-agent:ci
-          for _ in $(seq 1 30); do
-            if curl --fail --silent --show-error http://127.0.0.1:7860/ > /dev/null; then
-              exit 0
-            fi
-            sleep 1
-          done
-          docker logs research-agent-ci
-          exit 1
-
-      - name: Print container logs on failure
-        if: failure()
-        run: docker logs research-agent-ci || true
-
-      - name: Remove smoke-test container
-        if: always()
-        run: docker rm --force research-agent-ci || true
+        run: python -m unittest tests.test_run_dispatcher tests.test_mounted_api_e2e tests.test_chat_recovery -v
 
   chroma-integration:
     name: Scheduled Chroma integration

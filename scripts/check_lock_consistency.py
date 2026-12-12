@@ -3,10 +3,8 @@
 Why this exists
 ---------------
 ``requirements.txt`` states what we want (``>=`` ranges); the ``*.lock.txt`` files
-state what is actually installed, and they are what CI and the Docker image
-install from. Editing only ``requirements.txt`` therefore leaves CI building with
-the *old* dependency set -- the change appears to do nothing, and nobody notices
-until the behaviour differs between machines.
+pin the versions CI installs. Editing only ``requirements.txt`` leaves CI using
+the previous dependency set.
 
 This check fails when:
 
@@ -14,8 +12,7 @@ This check fails when:
    (added without regenerating).
 2. A lock file pins a package that the source no longer declares at all
    (removed without regenerating).
-3. The GPU dependency tree leaked in, which would undo the CPU-only image
-   design that ``Dockerfile`` relies on.
+3. The lock contains an excluded GPU dependency.
 
 Version *downgrades* and upstream releases are deliberately out of scope: a lock
 file is allowed to be newer than its source, and bumping a pinned version is a
@@ -112,15 +109,14 @@ def check_pair(source_name: str, lock_name: str) -> list[str]:
     if leaked:
         problems.append(
             f"{lock_name} contains GPU packages ({', '.join(leaked)}); "
-            f"the runtime image is CPU-only. Add them to requirements-lock-exclusions.txt "
+            f"the lock excludes GPU packages. Add them to requirements-lock-exclusions.txt "
             f"and regenerate."
         )
 
     for name in EXACT_PINS:
         if name in pinned:
             problems.append(
-                f"{lock_name} pins '{name}'; it is installed by the Dockerfile from "
-                f"the PyTorch CPU index and must stay out of the lock file."
+                f"{lock_name} pins '{name}'; see requirements-lock-exclusions.txt."
             )
 
     return problems

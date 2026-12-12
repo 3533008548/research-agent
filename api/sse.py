@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import Any
 
-from runs.contract import SSE_EVENT_TYPES, bounded_timing_metrics, safe_error_details
+from runs.contract import safe_metadata, SSE_EVENT_TYPES, bounded_timing_metrics, safe_error_details
 
 
 def _bounded_text(value: object, limit: int) -> str:
@@ -27,6 +27,7 @@ def public_sse_event(event: dict[str, Any]) -> dict[str, Any]:
             "tool": _bounded_text(event.get("tool"), 80),
             "status": _bounded_text(event.get("status") or "running", 40),
         }
+        payload.update(safe_metadata({"purpose": event.get("purpose")}))
         payload.update(bounded_timing_metrics(event))
         for key, limit in (("call_id", 120), ("agent", 80), ("error_type", 120)):
             if event.get(key):

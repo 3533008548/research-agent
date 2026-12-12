@@ -182,21 +182,12 @@ class ResearchAgent:
         # RAG 论文库
         if cfg.rag_enabled:
             try:
+                from infra.config import paper_store_options
                 from papers.store import PaperStore
                 from papers.relations import PaperRelationStore
                 print("      📚 初始化论文向量库...", file=sys.stderr, flush=True)
                 self._paper_store = PaperStore(
-                    persist_dir=cfg.chroma_dir,
-                    embedding_model=cfg.rag_embedding_model,
-                    embedding_dimensions=cfg.rag_embedding_dimensions,
-                    embedding_max_length=cfg.rag_embedding_max_length,
-                    embedding_batch_size=cfg.rag_embedding_batch_size,
-                    embedding_device=cfg.rag_embedding_device,
-                    collection_name=cfg.rag_embedding_collection,
-                    reranker_enabled=cfg.rag_reranker_enabled,
-                    reranker_model=cfg.rag_reranker_model,
-                    reranker_candidate_limit=cfg.rag_reranker_candidate_limit,
-                    reranker_max_length=cfg.rag_reranker_max_length,
+                    **paper_store_options(cfg),
                     relation_store=PaperRelationStore(cfg.runtime_paths),
                 )
                 print(
@@ -718,17 +709,20 @@ class ResearchAgent:
                 f"({self.token_usage['calls']} 次调用)"
             )
 
-    def _load_context_from_checkpoint(self, thread_id: str):
-        """读取一个会话已有消息，估算它自己的上下文占比。"""
-        usage = self.get_usage(thread_id)
+    def _checkpoint_messages(self, thread_id: str, usage: dict) -> list[dict]:
         app = self._build_app(usage)
         try:
             state = app.get_state({"configurable": {"thread_id": thread_id}})
-            messages = state.values.get("messages", []) if state.values else []
+            return state.values.get("messages", []) if state.values else []
         except Exception:
-            messages = []
+            return []
         finally:
             self._close_app(app)
+
+    def _load_context_from_checkpoint(self, thread_id: str):
+        """读取一个会话已有消息，估算它自己的上下文占比。"""
+        usage = self.get_usage(thread_id)
+        messages = self._checkpoint_messages(thread_id, usage)
         if not messages:
             return
         # 清理不完整的 tool_calls（assistant 有 tool_calls 但无对应 tool 结果）
@@ -738,18 +732,10 @@ class ResearchAgent:
                 m["tool_calls"] = [tc for tc in m["tool_calls"] if tc["id"] in valid_ids]
                 if not m["tool_calls"]:
                     del m["tool_calls"]
-        # 估算 tokens：总字符数 / 2（中英混合近似）
-        total_chars = sum(len(m.get("content", "") or "") for m in messages)
+        total_chars = sum(len(m.get("content") or "") for m in messages)
         est_tokens = total_chars // 3  # 中英混排约 3 字符/token
-        context_limit = 131072
-        if "reasoner" in self.model:
-            context_limit = 65536
-        elif "flash" in self.model:
-            context_limit = 1000000  # DeepSeek Flash 系列的项目上下文上限
-        usage["prompt"] = est_tokens
-        usage["total"] = est_tokens
-        usage["last_prompt"] = est_tokens
-        usage["context_limit"] = context_limit
+        context_limit = self._context_limit()
+        usage.update(prompt=est_tokens, total=est_tokens, last_prompt=est_tokens, context_limit=context_limit)
         self.sessions.save_usage(thread_id, usage)
         pct = min(int(est_tokens / context_limit * 100), 99)
         print(f"      📊 已有上下文: ~{est_tokens:,} tokens ({pct}%)", file=sys.stderr)
@@ -861,14 +847,7 @@ class ResearchAgent:
         with self._lock_for(thread_id):
             if not self.sessions.get(thread_id):
                 return []
-            app = self._build_app(self.get_usage(thread_id))
-            try:
-                state = app.get_state({"configurable": {"thread_id": thread_id}})
-                messages = state.values.get("messages", []) if state.values else []
-            except Exception:
-                messages = []
-            finally:
-                self._close_app(app)
+            messages = self._checkpoint_messages(thread_id, self.get_usage(thread_id))
         return [
             {"role": m["role"], "content": m.get("content") or ""}
             for m in messages
@@ -903,16 +882,16 @@ class ResearchAgent:
 
     # ── 内部 ──
 
-    def _new_usage(self) -> dict:
-        limit = 131072
+    def _context_limit(self) -> int:
         if "reasoner" in self.model:
-            limit = 65536
-        elif "flash" in self.model:
-            limit = 1000000
+            return 65_536
+        return 1_000_000 if "flash" in self.model else 131_072
+
+    def _new_usage(self) -> dict:
         return {
             "prompt": 0, "completion": 0, "total": 0, "calls": 0,
             "cached": 0, "cost": 0, "last_round_cost": 0,
-            "last_prompt": 0, "context_limit": limit,
+            "last_prompt": 0, "context_limit": self._context_limit(),
         }
 
     def _persist_chat_event(
@@ -981,7 +960,7 @@ class ResearchAgent:
             thread_id, run_id, "chat", agent, stage, status,
             summary=summary,
             metrics=metrics,
-            metadata={"tool": event.get("tool"), "call_id": event.get("call_id")},
+            metadata={"tool": event.get("tool"), "call_id": event.get("call_id"), "purpose": event.get("purpose")},
             error_type=str(event.get("error_type") or "")[:120],
             error_details=safe_error_details(event.get("error_details")),
             event_type=(

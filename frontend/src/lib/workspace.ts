@@ -1,34 +1,11 @@
-import type {
-  DailyRunDetail,
-  Run,
-  UserProfile,
-} from "../types";
-
-/**
- * The shapes that describe the workbench's own state.
- *
- * They live apart from the components so that a hook can accept them without
- * importing a component, and so the workbench's vocabulary has one home.
- */
-
-export type ResearchMode = "chat" | "research";
+import type { DailyRunDetail } from "../types";
 
 export type AppPage = "workspace" | "library" | "settings";
-
-export type WorkspacePanel =
-  | "profile"
-  | "papers"
-  | "keywords"
-  | "settings";
 
 export type Notice = { kind: "error" | "info"; text: string } | null;
 
 export type WorkbenchTab =
   | { id: "chat"; kind: "chat"; title: string }
   | { id: string; kind: "paper"; title: string; documentId: string }
-  | { id: "profile"; kind: "profile"; title: string; profile: UserProfile }
-  | { id: "daily"; kind: "daily"; title: string }
   | { id: string; kind: "dailyRun"; title: string; detail: DailyRunDetail }
   | { id: "runs"; kind: "runs"; title: string };
-
-export type RunKind = Run["kind"];

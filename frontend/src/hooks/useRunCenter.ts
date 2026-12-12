@@ -12,14 +12,6 @@ import { badcaseCategoryLabel } from "../lib/labels";
 import type { Notice, WorkbenchTab } from "../lib/workspace";
 import type { BadcaseCandidate, BadcaseCategory, Run, SessionUsage } from "../types";
 
-/**
- * The run centre: recent runs, the selected run, and the badcase triage.
- *
- * Extracted from `App.tsx` without behaviour change.  A badcase record only
- * ever holds a category, a run id and an optional redacted note — never the
- * conversation, the papers or the model output — and the run list mixes the
- * session's own runs with the daily ones so they read as one timeline.
- */
 export function useRunCenter({
   apiKey,
   activeSessionId,
@@ -84,33 +76,20 @@ export function useRunCenter({
     await loadRunCenter();
   }
 
-  async function markRunAsBadcase(run: Run) {
-    const category = badcaseCategories[run.run_id] || "answer_quality";
-    setBadcaseSubmitting(run.run_id);
-    try {
-      const candidate = await createBadcase(apiKey, run.run_id, category);
-      setBadcases((current) => [candidate, ...current.filter((item) => item.candidate_id !== candidate.candidate_id)]);
-      setNotice({ kind: "info", text: `已将该运行标记为 Badcase：${badcaseCategoryLabel(category)}。` });
-    } catch (error) {
-      setNotice({ kind: "error", text: userFacingError(error) });
-    } finally {
-      setBadcaseSubmitting(null);
-    }
-  }
-
-  async function markManualBadcase() {
-    const runId = manualBadcaseRunId.trim();
-    if (!runId) {
+  async function submitBadcase(run?: Run) {
+    const runId = run ? run.run_id : manualBadcaseRunId.trim();
+    if (!run && !runId) {
       setNotice({ kind: "info", text: "请填写要标记的运行 ID。" });
       return;
     }
-    const requestId = `manual:${runId}`;
-    setBadcaseSubmitting(requestId);
+    const category = run ? badcaseCategories[runId] || "answer_quality" : manualBadcaseCategory;
+    setBadcaseSubmitting(run ? runId : `manual:${runId}`);
     try {
-      const candidate = await createBadcase(apiKey, runId, manualBadcaseCategory, manualBadcaseNote);
-      setBadcases((current) => [candidate, ...current.filter((item) => item.candidate_id !== candidate.candidate_id)]);
-      setManualBadcaseNote("");
-      setNotice({ kind: "info", text: `已将 ${runId} 标记为 Badcase。` });
+      const candidate = await createBadcase(apiKey, runId, category, run ? "" : manualBadcaseNote);
+      setBadcases(current => [candidate, ...current.filter(item => item.candidate_id !== candidate.candidate_id)]);
+      if (!run) setManualBadcaseNote("");
+      const text = run ? `已将该运行标记为 Badcase：${badcaseCategoryLabel(category)}。` : `已将 ${runId} 标记为 Badcase。`;
+      setNotice({ kind: "info", text });
     } catch (error) {
       setNotice({ kind: "error", text: userFacingError(error) });
     } finally {
@@ -119,24 +98,10 @@ export function useRunCenter({
   }
 
   return {
-    runCenterRuns,
-    badcases,
-    runCenterLoading,
-    selectedRunId,
-    badcaseSubmitting,
-    badcaseCategories,
-    manualBadcaseRunId,
-    manualBadcaseCategory,
-    manualBadcaseNote,
-    setSelectedRunId,
-    setBadcaseCategories,
-    setManualBadcaseRunId,
-    setManualBadcaseCategory,
-    setManualBadcaseNote,
-    loadRunCenter,
-    selectRunForTimeline,
-    openRunCenter,
-    markRunAsBadcase,
-    markManualBadcase,
+    runCenterRuns, badcases, runCenterLoading, selectedRunId, badcaseSubmitting, badcaseCategories,
+    manualBadcaseRunId, manualBadcaseCategory, manualBadcaseNote, setSelectedRunId, setBadcaseCategories,
+    setManualBadcaseRunId, setManualBadcaseCategory, setManualBadcaseNote,
+    loadRunCenter, selectRunForTimeline, openRunCenter,
+    markRunAsBadcase: submitBadcase, markManualBadcase: () => submitBadcase(),
   };
 }

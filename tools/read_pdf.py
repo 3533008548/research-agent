@@ -386,12 +386,11 @@ def handle_read_pdf(args: dict, paper_store=None, memory_store=None, **_kwargs) 
     if pdf_path.name == "原文.pdf" and pdf_path.parent.parent.name == "library":
         fallback_stem = pdf_path.parent.name
     paper_id = f"paper_{uuid.uuid4().hex[:12]}"
-    selected: tuple[PaperReader, dict, dict, dict, str, str, str] | None = None
     failed_attempts: list[str] = []
 
     # A second pass must use a materially different strategy. Re-running the
     # same parser cannot repair a deterministic layout or table-detection bug.
-    for label, table_aware in (("表格感知解析", True), ("备用文本解析", False)):
+    for parser_label, table_aware in (("表格感知解析", True), ("备用文本解析", False)):
         try:
             reader = PaperReader(max_pages=max_pages, max_chars=None)
             parsed_document = (
@@ -401,29 +400,21 @@ def handle_read_pdf(args: dict, paper_store=None, memory_store=None, **_kwargs) 
             title, title_source = resolve_paper_title(
                 requested_title, parsed_document, fallback_stem,
             )
-            document_map, quality = _quality_checked_document_map(
-                parsed_document,
-                paper_id=paper_id,
-                title=title,
-                source_file=source_file,
-                max_pages=max_pages,
-            )
+            map_options = dict(paper_id=paper_id, title=title, source_file=source_file, max_pages=max_pages)
+            document_map, quality = _quality_checked_document_map(parsed_document, **map_options)
         except ImportError as exc:
-            failed_attempts.append(f"{label}: {exc}")
+            failed_attempts.append(f"{parser_label}: {exc}")
             continue
         except Exception as exc:
-            failed_attempts.append(f"{label}: {type(exc).__name__}: {exc}")
+            failed_attempts.append(f"{parser_label}: {type(exc).__name__}: {exc}")
             continue
         if quality["accepted"]:
-            selected = (reader, parsed_document, document_map, quality, label, title, title_source)
             break
-        failed_attempts.append(f"{label}: {quality_failure_summary(quality)}")
-
-    if selected is None:
+        failed_attempts.append(f"{parser_label}: {quality_failure_summary(quality)}")
+    else:
         detail = "；".join(failed_attempts[:2]) or "未获得可用解析结果"
         return f"❌ PDF 未索引：解析/入库前质量检查未通过，尚未写入向量库。已尝试备用解析策略。{detail}"
 
-    reader, parsed_document, document_map, quality, parser_label, title, title_source = selected
     existing_ids = _existing_paper_ids(paper_store, paths, title, source_file, len(document_map["pages"])) if paper_store else []
     images: list[str] = []
     try:
@@ -436,13 +427,7 @@ def handle_read_pdf(args: dict, paper_store=None, memory_store=None, **_kwargs) 
             attach_image_assets(parsed_document, images)
         images.extend(attach_visual_assets(parsed_document, pdf_path, paths.images_dir))
         if images:
-            document_map, quality = _quality_checked_document_map(
-                parsed_document,
-                paper_id=paper_id,
-                title=title,
-                source_file=source_file,
-                max_pages=max_pages,
-            )
+            document_map, quality = _quality_checked_document_map(parsed_document, **map_options)
     except Exception as exc:
         print(f"      ⚠️ 图片提取失败: {exc}", file=sys.stderr)
 

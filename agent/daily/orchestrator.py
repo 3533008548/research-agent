@@ -23,7 +23,8 @@ import requests
 
 from infra.cancellation import RequestCancelledError, raise_if_cancelled
 from integrations.ieee_xplore import IEEE_METADATA_URL, IEEE_XPLORE_ENABLED, ieee_records, ieee_search_params
-from integrations.llm_client import RequestPolicy, RequestPriority
+from integrations.llm_client import RequestPolicy, RequestPriority, parse_json_object
+from integrations.public_search import openalex_abstract
 from papers.records import (
     deduplicate_paper_records,
     merge_paper_records,
@@ -898,20 +899,8 @@ class DailyResearchOrchestrator:
             timing["at_ms"] = round((time.perf_counter() - start) * 1_000, 1)
         self._notify(callback, agent, status, message, timing)
 
-    @staticmethod
-    def _parse_json(raw: str) -> dict:
-        match = re.search(r"\{.*\}", raw, re.DOTALL)
-        if not match:
-            return {}
-        try:
-            value = json.loads(match.group(0))
-        except json.JSONDecodeError:
-            return {}
-        return value if isinstance(value, dict) else {}
-
-    @staticmethod
-    def _title_similarity(left: str, right: str) -> float:
-        return title_similarity(left, right)
+    _parse_json = staticmethod(parse_json_object)
+    _title_similarity = staticmethod(title_similarity)
 
     @staticmethod
     def _xml_text(entry, path: str, namespace: dict[str, str]) -> str:
@@ -935,16 +924,7 @@ class DailyResearchOrchestrator:
         values = value if isinstance(value, list) else [value]
         return [DailyResearchOrchestrator._value(item) for item in values if DailyResearchOrchestrator._value(item)]
 
-    @staticmethod
-    def _openalex_abstract(inverted_index: dict | None) -> str:
-        if not isinstance(inverted_index, dict):
-            return ""
-        positions = [
-            (position, token)
-            for token, indexes in inverted_index.items()
-            for position in indexes if isinstance(position, int)
-        ]
-        return " ".join(token for _, token in sorted(positions))
+    _openalex_abstract = staticmethod(openalex_abstract)
 
     @staticmethod
     def _year_from_date(value: Any) -> int | None:

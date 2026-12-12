@@ -122,7 +122,15 @@ _SAFE_METRIC_KEYS = frozenset({
     "validation_errors",
     "verification_round",
 })
-_SAFE_METADATA_KEYS = frozenset({"protocol", "run_kind", "model", "runner", "scope", "toolset", "tool", "call_id"})
+# A model selects a public objective per invocation. Only these fixed labels
+# may cross the operational trace boundary.
+TOOL_PURPOSES = (
+    "查找与当前问题相关的研究", "补齐已有证据的缺口", "核对原文是否支持当前结论",
+    "寻找反例或相互矛盾的证据", "比较不同方法或研究结果", "确认有哪些资料可用",
+    "定位图表或解释图中信息", "继续读取上一次调用的结果", "恢复此前的研究上下文",
+    "按用户要求更新资料或设置", "整理证据供后续分析", "完成用户指定的工具操作",
+)
+_SAFE_METADATA_KEYS = frozenset({"protocol", "run_kind", "model", "runner", "scope", "toolset", "tool", "call_id", "purpose"})
 
 
 def safe_metrics(metrics: dict[str, Any] | None) -> dict[str, int | float]:
@@ -141,6 +149,8 @@ def safe_metadata(metadata: dict[str, Any] | None) -> dict[str, str]:
     safe: dict[str, str] = {}
     for key, value in (metadata or {}).items():
         if key not in _SAFE_METADATA_KEYS or not isinstance(value, str):
+            continue
+        if key == "purpose" and value not in TOOL_PURPOSES:
             continue
         compact = " ".join(value.split())[:120]
         if not compact:
@@ -169,7 +179,7 @@ def graph_activity_event(event: dict[str, Any]) -> dict[str, Any] | None:
             status = "cancelled"
         details = safe_error_details(event.get("error_details"))
         return {"type": "tool", "status": status, **safe_metadata({
-            "tool": event.get("tool"), "call_id": event.get("call_id"),
+            "tool": event.get("tool"), "call_id": event.get("call_id"), "purpose": event.get("purpose"),
         }), **bounded_timing_metrics(event),
             **({"error_type": str(event["error_type"])[:120]} if event.get("error_type") else {}),
             **({"error_details": details} if details else {})}

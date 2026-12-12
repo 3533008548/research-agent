@@ -63,7 +63,7 @@ class LibraryStore:
                 CREATE TABLE IF NOT EXISTS discovered(path TEXT PRIMARY KEY, signature TEXT NOT NULL);
             """)
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version < 5:
+            if version < 6:
                 db.execute("BEGIN IMMEDIATE")
                 version = db.execute("PRAGMA user_version").fetchone()[0]
             if version < 1:
@@ -82,6 +82,12 @@ class LibraryStore:
                               state=CASE WHEN state IN ('complete','failed') THEN 'idle' ELSE state END,
                               error=''""")
                 db.execute("PRAGMA user_version=5")
+            if version < 6:
+                # Rendering-only change. Re-export completed bundles from the
+                # cached segments when opened, including fully offline libraries.
+                db.execute("""UPDATE translation_jobs SET state='idle', generation=generation+1,
+                              error='' WHERE state='complete'""")
+                db.execute("PRAGMA user_version=6")
 
     @contextmanager
     def db(self):

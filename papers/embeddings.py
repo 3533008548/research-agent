@@ -366,13 +366,58 @@ def register_embedder(*names: str):
     return wrap
 
 
+class _TransformerEmbedder:
+    """Shared sentence-transformers interface for Chroma and token counting."""
+
+    @property
+    def model_name(self) -> str:
+        return self._model_name
+
+    @property
+    def dimensions(self) -> int:
+        return self._dimensions
+
+    @property
+    def max_length(self) -> int:
+        return self._max_length
+
+    def tokenize(self, text: str) -> list[int] | None:
+        """Token ids from the loaded tokenizer, or None when it is unavailable.
+
+        sentence-transformers exposes two tokenizer shapes depending on its
+        version and the checkpoint: an object whose ``encode`` returns an
+        ``Encoding`` (with ``.ids``), or a bare transformers tokenizer that
+        returns a plain list.  Both must be handled — losing the ids silently
+        disables the token-based chunk guard and reintroduces silent truncation.
+        """
+        tokenizer = getattr(getattr(self, "_model", None), "tokenizer", None)
+        if tokenizer is None:
+            return None
+        try:
+            encoded = tokenizer.encode(text)
+        except Exception:  # noqa: BLE001 - never let counting break indexing
+            return None
+        return list(getattr(encoded, "ids", encoded))
+
+    def _vectors(self, texts: list[str], **options) -> list[list[float]]:
+        vectors = self._model.encode(
+            texts, batch_size=self._batch_size, convert_to_numpy=True,
+            normalize_embeddings=True, show_progress_bar=False, **options,
+        )
+        return [[float(value) for value in row] for row in vectors]
+
+    @classmethod
+    def get_config(cls) -> dict[str, Any]:
+        return {}
+
+
 @register_embedder(
     "qwen3-embedding",
     "qwen3-embedding-0.6b",
     "qwen3-embedding-4b",
     "qwen3-embedding-8b",
 )
-class Qwen3Embedder:
+class Qwen3Embedder(_TransformerEmbedder):
     """Qwen3-Embedding through sentence-transformers.
 
     Multilingual (100+ languages), 32k context, and Matryoshka-trained, so the
@@ -424,31 +469,10 @@ class Qwen3Embedder:
                 return value
         return 1024
 
-    @property
-    def model_name(self) -> str:
-        return self._model_name
-
-    @property
-    def dimensions(self) -> int:
-        return self._dimensions
-
-    @property
-    def max_length(self) -> int:
-        return self._max_length
-
     def _encode(self, texts: list[str]) -> list[list[float]]:
-        kwargs: dict[str, Any] = {
-            "batch_size": self._batch_size,
-            "convert_to_numpy": True,
-            "normalize_embeddings": True,
-            "show_progress_bar": False,
-        }
-        native = self._native_dimensions()
-        if self._dimensions < native:
-            # Matryoshka truncation: keep the leading slice of the vector.
-            kwargs["truncate_dim"] = self._dimensions
-        vectors = self._model.encode(list(texts), **kwargs)
-        return [[float(value) for value in row] for row in vectors]
+        if self._dimensions < self._native_dimensions():
+            return self._vectors(list(texts), truncate_dim=self._dimensions)
+        return self._vectors(list(texts))
 
     def __call__(self, input: Sequence[str]) -> list[list[float]]:
         return self._encode(list(input))
@@ -460,31 +484,9 @@ class Qwen3Embedder:
             texts = [f"{self._query_instruction}{text}" for text in texts]
         return self._encode(texts)
 
-    def tokenize(self, text: str) -> list[int] | None:
-        """Token ids from the loaded tokenizer, or None when it is unavailable.
-
-        sentence-transformers exposes two tokenizer shapes depending on its
-        version and the checkpoint: an object whose ``encode`` returns an
-        ``Encoding`` (with ``.ids``), or a bare transformers tokenizer that
-        returns a plain list.  Both must be handled — losing the ids silently
-        disables the token-based chunk guard and reintroduces silent truncation.
-        """
-        tokenizer = getattr(getattr(self, "_model", None), "tokenizer", None)
-        if tokenizer is None:
-            return None
-        try:
-            encoded = tokenizer.encode(text)
-        except Exception:  # noqa: BLE001 - never let counting break indexing
-            return None
-        return list(getattr(encoded, "ids", encoded))
-
     @classmethod
     def name(cls) -> str:
         return "qwen3"
-
-    @classmethod
-    def get_config(cls) -> dict[str, Any]:
-        return {}
 
     @classmethod
     def build_from_config(cls, config: dict[str, Any] | None = None) -> "Qwen3Embedder":
@@ -500,7 +502,7 @@ class Qwen3Embedder:
     "paraphrase-multilingual-minilm-l12-v2",
     "sentence-transformers/paraphrase-multilingual-minilm-l12-v2",
 )
-class SentenceTransformerEmbedder:
+class SentenceTransformerEmbedder(_TransformerEmbedder):
     """A general sentence-transformers backend for multilingual MiniLM / E5 models.
 
     The built-in ``all-MiniLM-L6-v2`` is English-only: a Chinese query encodes
@@ -564,28 +566,9 @@ class SentenceTransformerEmbedder:
             self._query_prefix = query_prefix
             self._passage_prefix = passage_prefix
 
-    @property
-    def model_name(self) -> str:
-        return self._model_name
-
-    @property
-    def dimensions(self) -> int:
-        return self._dimensions
-
-    @property
-    def max_length(self) -> int:
-        return self._max_length
-
     def _encode(self, texts: Sequence[str], prefix: str) -> list[list[float]]:
         payload = [f"{prefix}{text}" for text in texts] if prefix else list(texts)
-        vectors = self._model.encode(
-            payload,
-            batch_size=self._batch_size,
-            convert_to_numpy=True,
-            normalize_embeddings=True,
-            show_progress_bar=False,
-        )
-        return [[float(value) for value in row] for row in vectors]
+        return self._vectors(payload)
 
     def __call__(self, input: Sequence[str]) -> list[list[float]]:
         """Encode stored passages (Chroma calls this when indexing)."""
@@ -595,23 +578,9 @@ class SentenceTransformerEmbedder:
         """Encode search queries with the model's query-side instruction."""
         return self._encode(list(input), self._query_prefix)
 
-    def tokenize(self, text: str) -> list[int] | None:
-        tokenizer = getattr(getattr(self, "_model", None), "tokenizer", None)
-        if tokenizer is None:
-            return None
-        try:
-            encoded = tokenizer.encode(text)
-        except Exception:  # noqa: BLE001 - never let counting break indexing
-            return None
-        return list(getattr(encoded, "ids", encoded))
-
     @classmethod
     def name(cls) -> str:
         return "sentence-transformers"
-
-    @classmethod
-    def get_config(cls) -> dict[str, Any]:
-        return {}
 
     @classmethod
     def build_from_config(cls, config: dict[str, Any] | None = None) -> "SentenceTransformerEmbedder":

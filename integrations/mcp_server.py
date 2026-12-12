@@ -31,7 +31,7 @@ import sys
 import time
 from typing import Any
 
-from infra.config import Config
+from infra.config import Config, paper_store_options
 from infra.logger import get_logger
 
 
@@ -97,18 +97,7 @@ class RetrievalService:
             from papers.relations import PaperRelationStore
 
             self._paper_store = PaperStore(
-                persist_dir=self.cfg.chroma_dir,
-                embedding_model=self.cfg.rag_embedding_model,
-                embedding_dimensions=self.cfg.rag_embedding_dimensions,
-                embedding_max_length=self.cfg.rag_embedding_max_length,
-                embedding_batch_size=self.cfg.rag_embedding_batch_size,
-                embedding_device=self.cfg.rag_embedding_device,
-                collection_name=self.cfg.rag_embedding_collection,
-                # Must come from config: the dataclass default is False.
-                reranker_enabled=self.cfg.rag_reranker_enabled,
-                reranker_model=self.cfg.rag_reranker_model,
-                reranker_candidate_limit=self.cfg.rag_reranker_candidate_limit,
-                reranker_max_length=self.cfg.rag_reranker_max_length,
+                **paper_store_options(self.cfg),
                 relation_store=PaperRelationStore(self.cfg.runtime_paths),
             )
         except Exception as exc:  # noqa: BLE001 - a missing corpus must not kill the server

@@ -39,6 +39,7 @@ export function RunActivity({ run, events }: { run: Run; events: RunEvent[] }) {
       <ol className="tool-activity-list">
         {calls.slice(-100).reverse().map(call => <li key={call.key} className={`tool-call tool-call-${call.status}`}>
           <div className="tool-call-heading"><strong>{toolLabel(call.tool)}</strong><span className={`status status-${call.status}`}>{statusLabel(call.status)}</span></div>
+          <p>调用目的 · {call.purpose || "未记录"}</p>
           {call.tool && <code className="tool-call-name">{call.tool}</code>}
           <p>{agentLabel(call.agent)}{call.version ? ` · 目标版本 ${call.version}` : ""}{durationLabel(call.duration_ms) ? ` · ${durationLabel(call.duration_ms)}` : ""}</p>
           {call.error_type && <p className="tool-call-error">{toolErrors[call.error_type] || `调用异常：${call.error_type}`}</p>}

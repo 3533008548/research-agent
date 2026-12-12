@@ -2,13 +2,12 @@
 # Regenerate the dependency lock files.
 #
 # Run this after ANY edit to requirements.txt / requirements-dev.txt, and commit
-# the regenerated *.lock.txt together with the change. CI and the Docker image
-# install from the lock files only, so a stale lock silently ignores your edit.
+# the regenerated *.lock.txt together with the change. CI installs from the lock files, so a stale lock silently ignores your edit.
 #
 # Requires: uv  (https://docs.astral.sh/uv/)
 #
 # --python-version / --python-platform pin the *resolution target* to what CI
-# actually runs (python:3.11-slim on linux). Without them the resolver picks
+# actually runs (Python 3.11 on Linux). Without them the resolver picks
 # versions for the host (Windows) instead.
 #
 # --exclude-newer freezes the resolution time point so re-running this script
@@ -29,8 +28,7 @@ command -v "$UV" >/dev/null 2>&1 || [ -x "$UV" ] || {
   exit 1
 }
 
-# torch and its GPU tree are installed by the Dockerfile from the PyTorch CPU
-# index; see requirements-lock-exclusions.txt for the full rationale.
+# Keep the platform-specific torch/GPU packages out of the shared lock.
 mapfile -t EXCLUDED < <(grep -vE '^\s*(#|$)' requirements-lock-exclusions.txt)
 EXCLUDE_ARGS=()
 for pkg in "${EXCLUDED[@]}"; do

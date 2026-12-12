@@ -1,14 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent } from "react";
 import { ReaderErrorBoundary } from "./components/ReaderErrorBoundary";
 import { AppNavigation } from "./components/AppNavigation";
-import {
-  statusLabel,
-} from "./lib/labels";
+import { statusLabel } from "./lib/labels";
 import { ChatSurface } from "./components/workspace/ChatSurface";
 import { ChatPanel } from "./components/workspace/ChatPanel";
 import { RunInspector } from "./components/RunInspector";
 import { DailyPanel } from "./components/workspace/DailyPanel";
-import { DailyRunPanel, ProfilePanel } from "./components/workspace/SimplePanels";
+import { DailyRunPanel } from "./components/workspace/SimplePanels";
 import { RunsPanel } from "./components/workspace/RunsPanel";
 import { userFacingError } from "./lib/errors";
 import type { AppPage, Notice, WorkbenchTab } from "./lib/workspace";
@@ -18,7 +16,6 @@ import { useRunCenter } from "./hooks/useRunCenter";
 import { useWorkspaceLayout } from "./hooks/useWorkspaceLayout";
 import { SidebarResizeHandle } from "./components/SidebarResizeHandle";
 import { SessionSidebar } from "./components/workspace/SessionSidebar";
-
 
 import { TranslationNotices } from "./components/workspace/TranslationNotices";
 import { LibraryPanel } from "./components/workspace/LibraryPanel";
@@ -41,7 +38,6 @@ function SidebarIcon({ side }: { side: "left" | "right" }) {
 export function App() {
   const [apiKey, setApiKey] = useState(() => sessionStorage.getItem(API_TOKEN_KEY) || "");
   const [apiKeyDraft, setApiKeyDraft] = useState(() => sessionStorage.getItem(API_TOKEN_KEY) || "");
-
 
   const [appPage, setAppPage] = useState<AppPage>("workspace");
   const [settingsOpened, setSettingsOpened] = useState(false);
@@ -84,107 +80,23 @@ export function App() {
     activateWorkbenchTab(tabId);
   }, [activateWorkbenchTab]);
 
+  const conversation = useConversation({ apiKey, setNotice, setActiveWorkbenchTabId: activateWorkbenchTab, setIsLoading });
   const {
-    canSteerCurrentRun,
-    sessionRunStatuses,
-    sessions,
-    activeSessionId,
-    messages,
-    sessionUsage,
-    draft,
-    mode,
-    researchScope,
-    currentRun,
-    syncResearchProject,
-    runEvents,
-    isSending,
-    isCancelling,
-    attachment,
-    paperReferences,
-    setPaperReferences,
-    isUploading,
-    setDraft,
-    setMode,
-    setResearchScope,
-    setAttachment,
-    setSessionUsage,
-    messageListRef,
-    uploadInputRef,
-    loadWorkspace,
-    selectSession,
-    startSession,
-    removeActiveSession,
-    sendMessage,
-    stopCurrentRun,
-    retryCurrentChat,
-    selectAttachment,
-  } = useConversation({
-    apiKey,
-    setNotice,
-    setActiveWorkbenchTabId: activateWorkbenchTab,
-    setIsLoading,
-  });
-
+    sessions, activeSessionId, sessionUsage, sessionRunStatuses, setSessionUsage,
+    currentRun, runEvents, isSending, isCancelling, stopCurrentRun, retryCurrentChat,
+    draft, setDraft, setMode, paperReferences, setPaperReferences, messageListRef,
+    loadWorkspace, selectSession, startSession, removeActiveSession,
+  } = conversation;
+  const workspace = { apiKey, setNotice, setWorkbenchTabs, setActiveWorkbenchTabId: openWorkbenchTab };
+  const daily = useDailyWorkspace(workspace);
   const {
-    dailyCurrentRun,
-    dailyRunEvents,
-    dailySending,
-    dailyCancelling,
-    stopDailyRun,
-    dailyDigest,
-    dailyRuns,
-    dailyLoading,
-    dailyAction,
-    dailySearchDraft,
-    keywords,
-    keywordDraft,
-    setKeywordDraft,
-    setDailySearchDraft,
-    selectDailyRun,
-    addDailyKeyword,
-    removeDailyKeyword,
-    loadKeywords,
-    replaceDailyRuns,
-    loadDailyCenter,
-    updateDailyPaper,
-    startDailyAction,
-  } = useDailyWorkspace({
-    apiKey,
-    setNotice,
-    setWorkbenchTabs,
-    setActiveWorkbenchTabId: openWorkbenchTab,
+    dailyCurrentRun, dailyRunEvents, dailyCancelling, stopDailyRun, startDailyAction,
+    keywords, keywordDraft, setKeywordDraft, addDailyKeyword, removeDailyKeyword, loadKeywords, loadDailyCenter,
+  } = daily;
+  const runCenter = useRunCenter({
+    ...workspace, activeSessionId, setSessionUsage, replaceDailyRuns: daily.replaceDailyRuns,
   });
-
-  const {
-    runCenterRuns,
-    badcases,
-    runCenterLoading,
-    selectedRunId,
-    badcaseSubmitting,
-    badcaseCategories,
-    manualBadcaseRunId,
-    manualBadcaseCategory,
-    manualBadcaseNote,
-    setSelectedRunId,
-    setBadcaseCategories,
-    setManualBadcaseRunId,
-    setManualBadcaseCategory,
-    setManualBadcaseNote,
-    loadRunCenter,
-    selectRunForTimeline,
-    openRunCenter,
-    markRunAsBadcase,
-    markManualBadcase,
-  } = useRunCenter({
-    apiKey,
-    activeSessionId,
-    setNotice,
-    setSessionUsage,
-    replaceDailyRuns,
-    setWorkbenchTabs,
-    setActiveWorkbenchTabId: openWorkbenchTab,
-  });
-
+  const { openRunCenter } = runCenter;
 
   const centerTabs = workbenchTabs.filter(tab => !chatDocked || tab.kind !== "chat");
   const activeWorkbenchTab = centerTabs.find(tab => tab.id === activeWorkbenchTabId) || centerTabs[0];
@@ -303,8 +215,6 @@ export function App() {
     setActiveWorkbenchTabId((current) => current === tabId ? fallbackTabId : current);
   }
 
-  const selectedRun = runCenterRuns.find((run) => run.run_id === selectedRunId) || null;
-
   function applyApiKey() {
     const nextKey = apiKeyDraft.trim();
     if (nextKey) {
@@ -315,7 +225,7 @@ export function App() {
     setApiKey(nextKey);
   }
 
-  const inspectingDaily = activeWorkbenchTab?.kind === "daily" || activeWorkbenchTab?.kind === "dailyRun";
+  const inspectingDaily = activeWorkbenchTab?.kind === "dailyRun";
   const inspectedRun = inspectingDaily ? dailyCurrentRun : currentRun;
   const inspectedEvents = inspectingDaily ? dailyRunEvents : runEvents;
   const activeSessionTitle = sessions.find((session) => session.thread_id === activeSessionId)?.title || "对话";
@@ -377,8 +287,6 @@ export function App() {
                   }}
                   title={tab.kind === "chat" ? `${activeSessionTitle} · 拖到右侧栏打开（Alt+Shift+→）` : tab.kind === "paper" ? library.data.documents.find(d => d.id === tab.documentId)?.name || tab.title : tab.title}
                 >
-                  {tab.kind === "profile" && <span aria-hidden="true">◉</span>}
-                  {tab.kind === "daily" && <span aria-hidden="true">◌</span>}
                   {tab.kind === "dailyRun" && <span aria-hidden="true">▧</span>}
                   {tab.kind === "runs" && <span aria-hidden="true">◫</span>}
                   <span>{tab.kind === "chat" ? activeSessionTitle : tab.kind === "paper" ? library.data.documents.find(d => d.id === tab.documentId)?.name || tab.title : tab.title}</span>
@@ -428,50 +336,10 @@ export function App() {
             const document = library.data.documents.find(d => d.id === tab.documentId);
             return document && <div key={tab.id} className="reader-boundary-host" hidden={activeWorkbenchTab?.id !== tab.id}><ReaderErrorBoundary><PaperReader apiKey={apiKey} document={document} active={appPage === "workspace" && activeWorkbenchTab?.id === tab.id} openTranslationRequest={translationRequest.id === document.id ? translationRequest.sequence : 0} toolsVisible={layout.rightVisible && !showRunTools && (!chatDocked || rightPane==="tools")} toolsHost={readerTools} onShowTools={showReaderTools} onReference={addPaperReference} location={referenceLocation?.document_id===document.id ? referenceLocation : null} onProgress={(id,progress) => {library.rememberProgress(id,progress);if(selectedDocument?.id===id)setSelectedDocument(current => current && {...current,progress});}}/></ReaderErrorBoundary></div>;
           })}</Suspense>
-          {activeWorkbenchTab?.kind === "paper" ? null : activeWorkbenchTab?.kind === "profile" ? (
-            <ProfilePanel profile={activeWorkbenchTab.profile} />
-          ) : activeWorkbenchTab?.kind === "dailyRun" ? (
+          {activeWorkbenchTab?.kind === "paper" ? null : activeWorkbenchTab?.kind === "dailyRun" ? (
             <DailyRunPanel title={activeWorkbenchTab.title} detail={activeWorkbenchTab.detail} />
           ) : activeWorkbenchTab?.kind === "runs" ? (
-            <RunsPanel
-              apiKey={apiKey}
-              runs={runCenterRuns}
-              loading={runCenterLoading}
-              selectedRun={selectedRun}
-              selectedRunId={selectedRunId}
-              sessionUsage={sessionUsage}
-              badcases={badcases}
-              badcaseCategories={badcaseCategories}
-              badcaseSubmitting={badcaseSubmitting}
-              manualBadcaseRunId={manualBadcaseRunId}
-              manualBadcaseCategory={manualBadcaseCategory}
-              manualBadcaseNote={manualBadcaseNote}
-              onSelectRunForTimeline={selectRunForTimeline}
-              onSelectedRunIdChange={setSelectedRunId}
-              onMarkRunAsBadcase={(run) => void markRunAsBadcase(run)}
-              onMarkManualBadcase={() => void markManualBadcase()}
-              onBadcaseCategoriesChange={setBadcaseCategories}
-              onManualBadcaseRunIdChange={setManualBadcaseRunId}
-              onManualBadcaseCategoryChange={setManualBadcaseCategory}
-              onManualBadcaseNoteChange={setManualBadcaseNote}
-              onLoadRunCenter={() => void loadRunCenter()}
-            />
-
-          ) : activeWorkbenchTab?.kind === "daily" ? (
-            <DailyPanel
-              digest={dailyDigest}
-              loading={dailyLoading}
-              action={dailyAction}
-              searchDraft={dailySearchDraft}
-              runs={dailyRuns}
-              isSending={dailySending}
-              onSearchDraftChange={setDailySearchDraft}
-              onStartDailyAction={(kind) => void startDailyAction(kind)}
-              onLoadDailyCenter={() => void loadDailyCenter()}
-              onUpdatePaper={(paper, status) => void updateDailyPaper(paper, status)}
-              onSelectRun={(runId) => void selectDailyRun(runId)}
-            />
-
+            <RunsPanel apiKey={apiKey} center={runCenter} sessionUsage={sessionUsage} />
           ) : (
             !chatDocked ? null : <div className="empty-state dock-empty-workbench"><h2>在这里阅读，在右侧对话</h2><p>从左侧论文库打开一篇论文，即可边读边聊。</p></div>
           )}
@@ -514,20 +382,8 @@ export function App() {
         <ChatSurface target={chatDocked ? rightChatHost : centerChatHost} scrollTop={chatScrollTop.current}>
             <ChatPanel
               apiKey={apiKey}
-              onResearchChange={syncResearchProject}
-              messages={messages}
-              draft={draft}
-              mode={mode}
-              researchScope={researchScope}
-              currentRun={currentRun}
+              conversation={conversation}
               isLoading={isLoading}
-              isSending={isSending}
-              isCancelling={isCancelling}
-              isUploading={isUploading}
-              canSteerCurrentRun={canSteerCurrentRun}
-              activeSessionId={activeSessionId}
-              attachment={attachment}
-              paperReferences={paperReferences}
               onLocateReference={locateReference}
               onRemoveReference={index => {
                 setPaperReferences(current => current.filter((_, i) => i !== index));
@@ -535,15 +391,6 @@ export function App() {
               }}
               comparing={comparing}
               onToggleCompare={() => setComparisonSource(comparing ? null : paperReferences[0])}
-              messageListRef={messageListRef}
-              uploadInputRef={uploadInputRef}
-              setDraft={setDraft}
-              setMode={setMode}
-              setResearchScope={setResearchScope}
-              setAttachment={setAttachment}
-              sendMessage={sendMessage}
-              stopCurrentRun={stopCurrentRun}
-              selectAttachment={selectAttachment}
             />
         </ChatSurface>
         {draggingChat && <div
@@ -577,7 +424,7 @@ export function App() {
       <section id="app-page-settings" className="application-page" aria-label="设置页面" hidden={appPage !== "settings"}>
         {appPage === "settings" && notice && <p className={`notice notice-${notice.kind}`}>{notice.text}</p>}
         {settingsOpened && <SettingsPanel apiKey={apiKey} apiKeyDraft={apiKeyDraft} onApiKeyDraftChange={setApiKeyDraft} onApplyApiKey={applyApiKey} keywords={keywords} keywordDraft={keywordDraft} onKeywordDraftChange={setKeywordDraft} onAddKeyword={e => void addDailyKeyword(e)} onRemoveKeyword={word => void removeDailyKeyword(word)} section={settingsSection} onSectionChange={setSettingsSection} onLoadDaily={() => {void loadKeywords().catch(error => setNotice({kind: "error", text: userFacingError(error)}));void loadDailyCenter();}}>
-          <DailyPanel digest={dailyDigest} loading={dailyLoading} action={dailyAction} searchDraft={dailySearchDraft} runs={dailyRuns} isSending={dailySending} onSearchDraftChange={setDailySearchDraft} onStartDailyAction={kind => void startDailyAction(kind)} onLoadDailyCenter={() => void loadDailyCenter()} onUpdatePaper={(paper,status) => void updateDailyPaper(paper,status)} onSelectRun={id => void selectDailyRun(id)}/>
+          <DailyPanel daily={daily} />
           {dailyCurrentRun && <div className="settings-run-inspector"><RunInspector embedded run={dailyCurrentRun} events={dailyRunEvents} onCancel={() => void stopDailyRun()} onRetry={() => void startDailyAction("retry")} onOpenRunCenter={() => void openRunCenter()} cancelling={dailyCancelling}/></div>}
         </SettingsPanel>}
       </section>

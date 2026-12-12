@@ -17,7 +17,7 @@ export const CENTER_MIN_WIDTH = 480;
 export const COMPACT_CENTER_MIN_WIDTH = 320;
 export const SIDEBAR_LIMITS = {
   left: { min: 190, max: 420, initial: 240 },
-  right: { min: 245, max: 1600, initial: 310 },
+  right: { min: 310, max: 1600, initial: 310 },
 } as const;
 
 export function defaultLayoutPreferences(): WorkspaceLayoutPreferences {
@@ -63,7 +63,7 @@ export function parseLayoutPreferences(raw: string | null): WorkspaceLayoutPrefe
 }
 
 export function workspaceLayoutMode(viewportWidth: number): WorkspaceLayoutMode {
-  return viewportWidth <= 760 ? "stacked" : viewportWidth <= 1120 ? "compact" : "desktop";
+  return viewportWidth < SIDEBAR_LIMITS.left.min + COMPACT_CENTER_MIN_WIDTH + SIDEBAR_LIMITS.right.min ? "stacked" : viewportWidth <= 1120 ? "compact" : "desktop";
 }
 
 export function rightSidebarVisible(preference: RightSidebarVisibility): boolean {

@@ -4,48 +4,20 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile, status
+from fastapi import APIRouter, Depends, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import PlainTextResponse, StreamingResponse
 
 from api.auth import require_api_key
 from api.observability import render_prometheus_metrics
 from api.redis_runs import QueueUnavailableError
-from api.schemas import (
-    BadcaseCandidateResponse,
-    BadcaseCreateRequest,
-    CancelRunResponse,
-    ChatCreateRequest,
-    ChatRunCreateRequest,
-    ChatRunResponse,
-    ChatRunStartResponse,
-    DailyDigestResponse,
-    DailyKeywordCreateRequest,
-    DailyKeywordResponse,
-    DailyPaperStatusUpdateRequest,
-    DailyRunDetailResponse,
-    PaperRelationResponse,
-    PaperResponse,
-    ProfileResponse,
-    ResearchControlRequest,
-    RunCreateRequest,
-    RunResponse,
-    RunStartResponse,
-    RunSteerCreateRequest,
-    RunSteerResponse,
-    SessionCreateRequest,
-    SessionMessageResponse,
-    SessionResponse,
-    SessionUsageResponse,
-    WorkspaceSettingsResponse,
-    WorkspaceSettingsUpdateRequest,
-    WorkspaceUploadResponse,
-)
+from api import schemas
 from runs.contract import bounded_timing_metrics, latest_error_details
 from api.workspace_uploads import UploadValidationError
 from papers.selections import referenced_message
 
 
 router = APIRouter(prefix="/api/v1")
+protected = APIRouter(dependencies=[Depends(require_api_key)])
 
 
 def _run_elapsed_ms(run: dict, completed_at: str | None = None) -> float | None:
@@ -148,7 +120,7 @@ def _research_payload(run: dict, events: list[dict] | None = None) -> dict:
     return payload
 
 
-@router.get("/research-projects", dependencies=[Depends(require_api_key)])
+@protected.get("/research-projects")
 def list_research_projects(request: Request):
     manager = request.app.state.research_run_manager
     projects = manager.projects.list() if manager and hasattr(manager, "projects") else []
@@ -156,38 +128,38 @@ def list_research_projects(request: Request):
         "execution_state", "goal_version", "updated_at")} for project in projects]
 
 
-@router.get("/research-projects/{project_id}", dependencies=[Depends(require_api_key)])
+@protected.get("/research-projects/{project_id}")
 def get_research_project(project_id: str, request: Request):
     manager = request.app.state.research_run_manager
     project = manager.projects.get(project_id) if manager and hasattr(manager, "projects") else None
     if not project:
-        raise HTTPException(status_code=404, detail="research project not found")
+        raise HTTPException(404, "research project not found")
     return {**project, "jobs": manager.projects.jobs(project_id), "reports": manager.projects.reports(project_id),
             "activity": manager.projects.activity(project_id)}
 
 
-@router.get("/research-projects/{project_id}/reports/{report_id}", dependencies=[Depends(require_api_key)])
+@protected.get("/research-projects/{project_id}/reports/{report_id}")
 def get_research_report(project_id: str, report_id: str, request: Request):
     manager = request.app.state.research_run_manager
     report = manager.projects.report(project_id, report_id) if manager and hasattr(manager, "projects") else None
     if not report:
-        raise HTTPException(status_code=404, detail="research report not found")
+        raise HTTPException(404, "research report not found")
     return report
 
 
-@router.post("/research-projects/{project_id}/controls", dependencies=[Depends(require_api_key)])
-def control_research_project(project_id: str, payload: ResearchControlRequest, request: Request):
+@protected.post("/research-projects/{project_id}/controls")
+def control_research_project(project_id: str, payload: schemas.ResearchControlRequest, request: Request):
     manager = request.app.state.research_run_manager
     if not manager or not hasattr(manager, "projects"):
-        raise HTTPException(status_code=503, detail="research queue unavailable")
+        raise HTTPException(503, "research queue unavailable")
     try:
         return manager.control(project_id, payload.action, message=payload.message, event_id=payload.event_id)
     except KeyError:
-        raise HTTPException(status_code=404, detail="research project not found") from None
+        raise HTTPException(404, "research project not found") from None
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc)) from None
+        raise HTTPException(422, str(exc)) from None
     except QueueUnavailableError:
-        raise HTTPException(status_code=503, detail="research saved; queue temporarily unavailable") from None
+        raise HTTPException(503, "research saved; queue temporarily unavailable") from None
 
 
 def _daily_payload(run: dict, events: list[dict] | None = None) -> dict:
@@ -249,58 +221,56 @@ def _daily_run_detail_payload(scheduler, run: dict) -> dict:
 
 
 def _daily_timeline_events(scheduler, run_id: str) -> list[dict]:
-    """Project daily stage events onto the shared timeline shape.
-
-    Same allow-list as ``_timeline_events``; kept separate only because the
-    daily detail endpoint has no ``Request`` to reach the app state through.
-    """
-    projected: list[dict[str, Any]] = []
-    for event in scheduler.get_daily_agent_events(run_id):
-        metrics = event.get("details") if isinstance(event.get("details"), dict) else {}
-        item: dict[str, Any] = {
+    return [
+        {
             "type": "status",
             "stage": str(event.get("agent") or "orchestrator"),
             "status": str(event.get("status") or "running"),
+            **bounded_timing_metrics(event["details"] if isinstance(event.get("details"), dict) else {}),
         }
-        item.update(bounded_timing_metrics(metrics))
-        projected.append(item)
-    return projected
+        for event in scheduler.get_daily_agent_events(run_id)
+    ]
 
 
-def _timeline_events(
-    request: Request, run_id: str, run: dict, events: list[dict],
-) -> list[dict]:
-    """Expose the same stage-event shape for every run kind.
-
-    Daily runs persist their stage timeline in a different table from chat and
-    research runs, so without this the timeline simply has nothing to draw for
-    them.  Both sources are projected onto ``{type, stage, status, at_ms,
-    duration_ms}`` so the UI needs exactly one reducer.  The projection is an
-    allow-list: whatever else a durable event carries stays server-side.
-    """
-    if not run_id.startswith("daily-"):
-        return [{**event, "type": event.get("event_type", "status"),
-                 **{key: event.get("metrics", {})[key] for key in ("at_ms", "duration_ms", "verification_round") if key in event.get("metrics", {})},
-                 **{key: event.get("metadata", {})[key] for key in ("tool", "call_id") if key in event.get("metadata", {})}}
-                for event in events]
-    scheduler = getattr(request.app.state, "workspace_scheduler", None)
-    if scheduler is None:
-        return []
-    return _daily_timeline_events(scheduler, run_id)
+def _run_events(request: Request, run_id: str, run: dict) -> list[dict]:
+    if run_id.startswith(("chat-", "research-")):
+        return request.app.state.agent.sessions.get_run_events(run_id, run["thread_id"])
+    return []
 
 
-def _manager(request: Request):
-    return request.app.state.chat_run_manager
+def _timeline_events(request: Request, run_id: str, run: dict) -> list[dict]:
+    """Only promote allow-listed timing and tool fields into the timeline."""
+    if run_id.startswith("daily-"):
+        scheduler = getattr(request.app.state, "workspace_scheduler", None)
+        return _daily_timeline_events(scheduler, run_id) if scheduler is not None else []
+    return [
+        {**event, "type": event.get("event_type", "status"),
+         **{key: event["metrics"][key] for key in ("at_ms", "duration_ms", "verification_round") if key in event.get("metrics", {})},
+         **{key: event["metadata"][key] for key in ("tool", "call_id", "purpose") if key in event.get("metadata", {})}}
+        for event in _run_events(request, run_id, run)
+    ]
 
 
 def _manager_for_run(request: Request, run_id: str):
-    if run_id.startswith("chat-"):
-        return request.app.state.chat_run_manager
-    if run_id.startswith("research-"):
-        return request.app.state.research_run_manager
-    if run_id.startswith("daily-"):
-        return request.app.state.daily_run_manager
-    return None
+    kind, sep, _ = run_id.partition("-")
+    if sep and kind in {"chat", "research", "daily"}:
+        manager = getattr(request.app.state, f"{kind}_run_manager")
+        if manager is not None:
+            return manager
+    raise HTTPException(404, "run not found")
+
+
+def _require_run(request: Request, run_id: str):
+    manager = _manager_for_run(request, run_id)
+    run = manager.get(run_id)
+    if not run:
+        raise HTTPException(404, "run not found")
+    return manager, run
+
+
+def _require_session(request: Request, session_id: str) -> None:
+    if not request.app.state.agent.sessions.get(session_id):
+        raise HTTPException(404, "session not found")
 
 
 def _steer_payload(steer: dict) -> dict:
@@ -339,36 +309,19 @@ def health(request: Request) -> dict[str, str]:
     return {"status": "ok", "model": str(request.app.state.agent.model)}
 
 
-def _workspace_paths(request: Request):
-    paths = getattr(request.app.state, "workspace_paths", None)
-    if paths is None:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="workspace features unavailable")
-    return paths
+def _service(request: Request, name: str, label: str):
+    service = getattr(request.app.state, name, None)
+    if service is None:
+        raise HTTPException(503, f"{label} unavailable")
+    return service
 
 
 def _workspace_scheduler(request: Request):
-    scheduler = getattr(request.app.state, "workspace_scheduler", None)
-    if scheduler is None:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="daily keyword service unavailable")
-    return scheduler
-
-
-def _paper_relations(request: Request):
-    store = getattr(request.app.state, "paper_relation_store", None)
-    if store is None:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="paper relation service unavailable")
-    return store
-
-
-def _workspace_uploads(request: Request):
-    uploads = getattr(request.app.state, "workspace_uploads", None)
-    if uploads is None:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="workspace uploads unavailable")
-    return uploads
+    return _service(request, "workspace_scheduler", "daily keyword service")
 
 
 def _workspace_settings_payload(request: Request) -> dict:
-    paths = _workspace_paths(request)
+    paths = _service(request, "workspace_paths", "workspace features")
     cfg = request.app.state.agent.cfg
     stored = paths.read_settings()
     model = str(stored.get("model") or cfg.model).strip() or cfg.model
@@ -381,44 +334,31 @@ def _workspace_settings_payload(request: Request) -> dict:
     }
 
 
-@router.post(
-    "/workspace/uploads",
-    response_model=WorkspaceUploadResponse,
-    status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_api_key)],
-)
+@protected.post("/workspace/uploads", response_model=schemas.WorkspaceUploadResponse, status_code=201)
 async def upload_workspace_file(
     request: Request,
     file: UploadFile = File(...),
 ) -> dict:
     """Store one local PDF/image and return an opaque id for a later chat run."""
     try:
-        upload = _workspace_uploads(request).save(file.filename or "", file.file)
+        upload = _service(request, "workspace_uploads", "workspace uploads").save(file.filename or "", file.file)
     except UploadValidationError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from exc
+        raise HTTPException(422, str(exc)) from exc
     finally:
         await file.close()
     return upload.public_payload()
 
 
-@router.get(
-    "/workspace/profile",
-    response_model=ProfileResponse,
-    dependencies=[Depends(require_api_key)],
-)
+@protected.get("/workspace/profile", response_model=schemas.ProfileResponse)
 def get_workspace_profile(request: Request) -> dict:
     """Expose the persisted user profile without placing it in chat history."""
     profile = getattr(request.app.state.agent, "profile", None)
     if profile is None:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="profile service unavailable")
+        raise HTTPException(503, "profile service unavailable")
     return {"content": str(profile.read() or "")}
 
 
-@router.get(
-    "/workspace/papers",
-    response_model=list[PaperResponse],
-    dependencies=[Depends(require_api_key)],
-)
+@protected.get("/workspace/papers", response_model=list[schemas.PaperResponse])
 def list_workspace_papers(request: Request) -> list[dict]:
     paper_store = getattr(request.app.state.agent, "paper_store", None)
     if paper_store is None:
@@ -435,90 +375,55 @@ def list_workspace_papers(request: Request) -> list[dict]:
     ]
 
 
-@router.get(
-    "/workspace/paper-relations",
-    response_model=list[PaperRelationResponse],
-    dependencies=[Depends(require_api_key)],
-)
+@protected.get("/workspace/paper-relations", response_model=list[schemas.PaperRelationResponse])
 def list_workspace_paper_relations(request: Request, paper_id: str = "") -> list[dict]:
     """Read the user-confirmed relation index; relation writes stay agent-mediated."""
-    return _paper_relations(request).list(paper_id)
+    return _service(request, "paper_relation_store", "paper relation service").list(paper_id)
 
 
-@router.get(
-    "/workspace/daily-keywords",
-    response_model=list[DailyKeywordResponse],
-    dependencies=[Depends(require_api_key)],
-)
+def _keyword_payload(item: dict) -> dict:
+    return {
+        "keyword": item["keyword"], "active": bool(item.get("active", True)),
+        "added_at": item["added_at"], "search_status": item.get("search_status", "idle"),
+    }
+
+
+@protected.get("/workspace/daily-keywords", response_model=list[schemas.DailyKeywordResponse])
 def list_daily_keywords(request: Request) -> list[dict]:
-    return [
-        {
-            "keyword": item["keyword"],
-            "active": bool(item.get("active", True)),
-            "added_at": item["added_at"],
-            "search_status": item.get("search_status", "idle"),
-        }
-        for item in _workspace_scheduler(request).list_keywords()
-    ]
+    return [_keyword_payload(item) for item in _workspace_scheduler(request).list_keywords()]
 
 
-@router.post(
-    "/workspace/daily-keywords",
-    response_model=DailyKeywordResponse,
-    status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_api_key)],
-)
-def create_daily_keyword(payload: DailyKeywordCreateRequest, request: Request) -> dict:
+@protected.post("/workspace/daily-keywords", response_model=schemas.DailyKeywordResponse, status_code=201)
+def create_daily_keyword(payload: schemas.DailyKeywordCreateRequest, request: Request) -> dict:
     scheduler = _workspace_scheduler(request)
     keyword = payload.keyword.strip()
     error = scheduler.validate_keyword(keyword)
     if error:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=error)
+        raise HTTPException(422, error)
     if any(item["keyword"] == keyword for item in scheduler.list_keywords()):
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="关键词已存在")
+        raise HTTPException(409, "关键词已存在")
     scheduler.add_keyword(keyword)
-    return next(
-        {
-            "keyword": item["keyword"],
-            "active": bool(item.get("active", True)),
-            "added_at": item["added_at"],
-            "search_status": item.get("search_status", "idle"),
-        }
-        for item in scheduler.list_keywords()
-        if item["keyword"] == keyword
-    )
+    return next(_keyword_payload(item) for item in scheduler.list_keywords() if item["keyword"] == keyword)
 
 
-@router.delete(
-    "/workspace/daily-keywords/{keyword}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_api_key)],
-)
+@protected.delete("/workspace/daily-keywords/{keyword}", status_code=204)
 def delete_daily_keyword(keyword: str, request: Request) -> Response:
     scheduler = _workspace_scheduler(request)
     if not any(item["keyword"] == keyword for item in scheduler.list_keywords()):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="关键词不存在")
+        raise HTTPException(404, "关键词不存在")
     scheduler.remove_keyword(keyword)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return Response(status_code=204)
 
 
-@router.get(
-    "/workspace/daily-digest",
-    response_model=DailyDigestResponse,
-    dependencies=[Depends(require_api_key)],
-)
+@protected.get("/workspace/daily-digest", response_model=schemas.DailyDigestResponse)
 def get_daily_digest(request: Request) -> dict:
     scheduler = _workspace_scheduler(request)
     return {"progress": scheduler.get_progress(), "papers": scheduler.get_today_papers()}
 
 
-@router.put(
-    "/workspace/daily-papers/status",
-    status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_api_key)],
-)
+@protected.put("/workspace/daily-papers/status", status_code=204)
 def update_daily_paper_status(
-    payload: DailyPaperStatusUpdateRequest,
+    payload: schemas.DailyPaperStatusUpdateRequest,
     request: Request,
 ) -> Response:
     scheduler = _workspace_scheduler(request)
@@ -526,59 +431,43 @@ def update_daily_paper_status(
         item["keyword"] == payload.keyword and item["title"] == payload.title
         for item in scheduler.get_today_papers()
     ):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="今日检索结果中未找到该论文")
+        raise HTTPException(404, "今日检索结果中未找到该论文")
     scheduler.set_daily_paper_status(payload.keyword, payload.title, payload.status)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return Response(status_code=204)
 
 
-@router.get(
-    "/workspace/daily-runs",
-    response_model=list[RunResponse],
-    dependencies=[Depends(require_api_key)],
-)
+@protected.get("/workspace/daily-runs", response_model=list[schemas.RunResponse])
 def list_daily_runs(request: Request, limit: int = 20) -> list[dict]:
     scheduler = _workspace_scheduler(request)
     return [_daily_payload(run) for run in scheduler.list_daily_runs(limit=limit)]
 
 
-@router.get(
-    "/workspace/daily-runs/{run_id}",
-    response_model=DailyRunDetailResponse,
-    dependencies=[Depends(require_api_key)],
-)
+@protected.get("/workspace/daily-runs/{run_id}", response_model=schemas.DailyRunDetailResponse)
 def get_daily_run_detail(run_id: str, request: Request) -> dict:
     scheduler = _workspace_scheduler(request)
     run = scheduler.get_daily_run(run_id)
     if run is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="daily run not found")
+        raise HTTPException(404, "daily run not found")
     return _daily_run_detail_payload(scheduler, run)
 
 
-@router.get(
-    "/workspace/settings",
-    response_model=WorkspaceSettingsResponse,
-    dependencies=[Depends(require_api_key)],
-)
+@protected.get("/workspace/settings", response_model=schemas.WorkspaceSettingsResponse)
 def get_workspace_settings(request: Request) -> dict:
     return _workspace_settings_payload(request)
 
 
-@router.put(
-    "/workspace/settings",
-    response_model=WorkspaceSettingsResponse,
-    dependencies=[Depends(require_api_key)],
-)
-def update_workspace_settings(payload: WorkspaceSettingsUpdateRequest, request: Request) -> dict:
+@protected.put("/workspace/settings", response_model=schemas.WorkspaceSettingsResponse)
+def update_workspace_settings(payload: schemas.WorkspaceSettingsUpdateRequest, request: Request) -> dict:
     updates = payload.model_dump(exclude_none=True)
     if "model" in updates:
         updates["model"] = updates["model"].strip()
         if not updates["model"]:
-            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="模型不能为空")
-    _workspace_paths(request).update_settings(updates)
+            raise HTTPException(422, "模型不能为空")
+    _service(request, "workspace_paths", "workspace features").update_settings(updates)
     return _workspace_settings_payload(request)
 
 
-@router.get("/metrics", include_in_schema=False, dependencies=[Depends(require_api_key)])
+@protected.get("/metrics", include_in_schema=False)
 def prometheus_metrics(request: Request) -> PlainTextResponse:
     """Expose aggregate operational metrics without any user or model payload."""
     return PlainTextResponse(
@@ -587,80 +476,52 @@ def prometheus_metrics(request: Request) -> PlainTextResponse:
     )
 
 
-@router.get("/sessions", response_model=list[SessionResponse], dependencies=[Depends(require_api_key)])
+@protected.get("/sessions", response_model=list[schemas.SessionResponse])
 def list_sessions(request: Request) -> list[dict]:
     return [_session_payload(item) for item in request.app.state.agent.list_sessions()]
 
 
-@router.post(
-    "/sessions",
-    response_model=SessionResponse,
-    status_code=status.HTTP_201_CREATED,
-    dependencies=[Depends(require_api_key)],
-)
-def create_session(payload: SessionCreateRequest, request: Request) -> dict:
+@protected.post("/sessions", response_model=schemas.SessionResponse, status_code=201)
+def create_session(payload: schemas.SessionCreateRequest, request: Request) -> dict:
     return _session_payload(request.app.state.agent.create_session(payload.title))
 
 
-@router.delete(
-    "/sessions/{session_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
-    dependencies=[Depends(require_api_key)],
-)
+@protected.delete("/sessions/{session_id}", status_code=204)
 def delete_session(session_id: str, request: Request) -> Response:
-    _manager(request).cancel_for_session(session_id)
+    request.app.state.chat_run_manager.cancel_for_session(session_id)
     research_manager = request.app.state.research_run_manager
     if research_manager:
         research_manager.cancel_for_session(session_id)
     if not request.app.state.agent.delete_session(session_id):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="session not found")
+        raise HTTPException(404, "session not found")
     request.app.state.badcase_store.delete_for_session(session_id)
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return Response(status_code=204)
 
 
-@router.get(
-    "/sessions/{session_id}/messages",
-    response_model=list[SessionMessageResponse],
-    dependencies=[Depends(require_api_key)],
-)
+@protected.get("/sessions/{session_id}/messages", response_model=list[schemas.SessionMessageResponse])
 def list_session_messages(session_id: str, request: Request) -> list[dict]:
     """Restore only the user-visible turns needed by a stateless web client."""
-    if not request.app.state.agent.sessions.get(session_id):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="session not found")
+    _require_session(request, session_id)
     return request.app.state.agent.get_history(session_id)
 
 
-@router.get(
-    "/sessions/{session_id}/usage",
-    response_model=SessionUsageResponse,
-    dependencies=[Depends(require_api_key)],
-)
+@protected.get("/sessions/{session_id}/usage", response_model=schemas.SessionUsageResponse)
 def get_session_usage(session_id: str, request: Request) -> dict:
     """Return persisted counters without reloading conversation content."""
-    if not request.app.state.agent.sessions.get(session_id):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="session not found")
+    _require_session(request, session_id)
     usage = request.app.state.agent.sessions.get_usage(session_id)
-    return {
-        key: max(0, int(value)) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
-        for key, value in {
-            "prompt": usage.get("prompt"),
-            "completion": usage.get("completion"),
-            "total": usage.get("total"),
-            "calls": usage.get("calls"),
-            "context_limit": usage.get("context_limit"),
-        }.items()
-    }
+
+    def count(key):
+        value = usage.get(key)
+        return max(0, int(value)) if isinstance(value, (int, float)) and not isinstance(value, bool) else 0
+
+    return {key: count(key) for key in ("prompt", "completion", "total", "calls", "context_limit")}
 
 
-@router.get(
-    "/sessions/{session_id}/runs",
-    response_model=list[RunResponse],
-    dependencies=[Depends(require_api_key)],
-)
+@protected.get("/sessions/{session_id}/runs", response_model=list[schemas.RunResponse])
 def list_session_runs(session_id: str, request: Request, limit: int = 20) -> list[dict]:
-    if not request.app.state.agent.sessions.get(session_id):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="session not found")
-    chat_runs = _manager(request).list_for_session(session_id, limit=limit)
+    _require_session(request, session_id)
+    chat_runs = request.app.state.chat_run_manager.list_for_session(session_id, limit=limit)
     research_manager = request.app.state.research_run_manager
     research_runs = research_manager.list_for_session(session_id, limit=limit) if research_manager else []
     all_runs = [*chat_runs, *research_runs]
@@ -668,22 +529,17 @@ def list_session_runs(session_id: str, request: Request, limit: int = 20) -> lis
     return [_run_payload(request, item) for item in all_runs[:max(1, min(limit, 100))]]
 
 
-@router.post(
-    "/sessions/{session_id}/chat-runs",
-    response_model=ChatRunStartResponse,
-    status_code=status.HTTP_202_ACCEPTED,
-    dependencies=[Depends(require_api_key)],
-)
-def create_chat_run(session_id: str, payload: ChatRunCreateRequest, request: Request) -> dict:
+@protected.post("/sessions/{session_id}/chat-runs", response_model=schemas.ChatRunStartResponse, status_code=202)
+def create_chat_run(session_id: str, payload: schemas.ChatRunCreateRequest, request: Request) -> dict:
     if not payload.message.strip():
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="message is blank")
-    manager = _manager(request)
+        raise HTTPException(422, "message is blank")
+    manager = request.app.state.chat_run_manager
     try:
         run = manager.start(session_id, payload.message)
     except KeyError:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="session not found") from None
+        raise HTTPException(404, "session not found") from None
     except QueueUnavailableError:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="chat queue unavailable") from None
+        raise HTTPException(503, "chat queue unavailable") from None
     return {
         "run_id": run["run_id"],
         "session_id": session_id,
@@ -692,33 +548,23 @@ def create_chat_run(session_id: str, payload: ChatRunCreateRequest, request: Req
     }
 
 
-@router.post(
-    "/chat",
-    response_model=RunStartResponse,
-    status_code=status.HTTP_202_ACCEPTED,
-    dependencies=[Depends(require_api_key)],
-)
-def create_chat(payload: ChatCreateRequest, request: Request) -> dict:
+@protected.post("/chat", response_model=schemas.RunStartResponse, status_code=202)
+def create_chat(payload: schemas.ChatCreateRequest, request: Request) -> dict:
     """Small compatibility-friendly chat facade; ``/runs`` remains canonical."""
     return create_run(
-        RunCreateRequest(kind="chat", session_id=payload.session_id, message=payload.message), request,
+        schemas.RunCreateRequest(kind="chat", session_id=payload.session_id, message=payload.message), request,
     )
 
 
-@router.post(
-    "/runs",
-    response_model=RunStartResponse,
-    status_code=status.HTTP_202_ACCEPTED,
-    dependencies=[Depends(require_api_key)],
-)
-def create_run(payload: RunCreateRequest, request: Request) -> dict:
+@protected.post("/runs", response_model=schemas.RunStartResponse, status_code=202)
+def create_run(payload: schemas.RunCreateRequest, request: Request) -> dict:
     """Create any externally runnable task through the one public run contract."""
     try:
         if payload.paper_selections and (payload.kind != "chat" or not (payload.message or "").strip()):
             raise HTTPException(422, "请在普通对话中输入这次引用的问题")
         if payload.kind == "chat":
             if not payload.session_id:
-                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="chat requires session_id")
+                raise HTTPException(422, "chat requires session_id")
             message = str(payload.message or "").strip()
             if payload.paper_selections:
                 library = request.app.state.library_store
@@ -730,35 +576,31 @@ def create_run(payload: RunCreateRequest, request: Request) -> dict:
                     raise HTTPException(404, "引用的论文已移除，请重新选择") from None
             if payload.upload_id:
                 try:
-                    message = _workspace_uploads(request).agent_message(payload.upload_id, message)
+                    message = _service(request, "workspace_uploads", "workspace uploads").agent_message(payload.upload_id, message)
                 except KeyError:
-                    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="upload not found") from None
+                    raise HTTPException(404, "upload not found") from None
             if not message:
-                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="chat requires message or upload_id")
-            run = _manager(request).start(payload.session_id, message)
+                raise HTTPException(422, "chat requires message or upload_id")
+            run = request.app.state.chat_run_manager.start(payload.session_id, message)
             session_id = payload.session_id
         elif payload.kind == "research":
             if not payload.session_id or (not payload.resume and not (payload.query or "").strip()):
-                raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="research requires session_id and query")
-            manager = request.app.state.research_run_manager
-            if manager is None:
-                raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="research queue unavailable")
+                raise HTTPException(422, "research requires session_id and query")
+            manager = _service(request, "research_run_manager", "research queue")
             run = manager.start(
                 payload.session_id, payload.query or "", payload.scope, resume=payload.resume,
             )
             session_id = payload.session_id
         else:
-            manager = request.app.state.daily_run_manager
-            if manager is None:
-                raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="daily queue unavailable")
+            manager = _service(request, "daily_run_manager", "daily queue")
             run = manager.start(payload.daily_kind or "daily", payload.keyword)
             session_id = None
     except KeyError:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="session not found") from None
+        raise HTTPException(404, "session not found") from None
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(422, str(exc)) from None
     except QueueUnavailableError:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="run queue unavailable") from None
+        raise HTTPException(503, "run queue unavailable") from None
     return {
         "run_id": run["run_id"], "kind": payload.kind, "session_id": session_id,
         "project_id": run.get("project_id"),
@@ -766,58 +608,32 @@ def create_run(payload: RunCreateRequest, request: Request) -> dict:
     }
 
 
-@router.get(
-    "/runs/{run_id}",
-    response_model=RunResponse,
-    dependencies=[Depends(require_api_key)],
-)
+@protected.get("/runs/{run_id}", response_model=schemas.RunResponse)
 def get_run(run_id: str, request: Request) -> dict:
-    manager = _manager_for_run(request, run_id)
-    if manager is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
-    run = manager.get(run_id)
-    if not run:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
-    events = []
+    manager, run = _require_run(request, run_id)
     if run.get("research") and hasattr(manager, "projects"):
         run["research"] = {**run["research"], "jobs": manager.projects.jobs(run_id),
                            "activity": manager.projects.activity(run_id)}
-    if run_id.startswith(("chat-", "research-")):
-        events = request.app.state.agent.sessions.get_run_events(run_id, run["thread_id"])
-    return _run_payload(request, run, _timeline_events(request, run_id, run, events))
+    return _run_payload(request, run, _timeline_events(request, run_id, run))
 
 
-@router.post(
-    "/runs/{run_id}/steers",
-    response_model=RunSteerResponse,
-    status_code=status.HTTP_202_ACCEPTED,
-    dependencies=[Depends(require_api_key)],
-)
-def create_run_steer(run_id: str, payload: RunSteerCreateRequest, request: Request) -> dict:
+@protected.post("/runs/{run_id}/steers", response_model=schemas.RunSteerResponse, status_code=202)
+def create_run_steer(run_id: str, payload: schemas.RunSteerCreateRequest, request: Request) -> dict:
     """Queue a user steering message for the next chat/research model boundary."""
     if not run_id.startswith(("chat-", "research-")):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="running guidance is currently available for chat and research runs",
-        )
-    manager = _manager_for_run(request, run_id)
-    run = manager.get(run_id) if manager else None
-    if not run:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
+        raise HTTPException(422, "running guidance is currently available for chat and research runs")
+    manager, run = _require_run(request, run_id)
     if run.get("status") not in {"queued", "running", "waiting", "needs_input"}:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="only queued or running tasks can receive guidance",
-        )
+        raise HTTPException(409, "only queued or running tasks can receive guidance")
     thread_id = str(run.get("thread_id") or "")
     if not thread_id:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="run has no session")
+        raise HTTPException(409, "run has no session")
     try:
         steer = request.app.state.agent.sessions.create_run_steer(
             run_id, thread_id, payload.message,
         )
     except ValueError as exc:
-        raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc)) from None
+        raise HTTPException(422, str(exc)) from None
     if run.get("research"):
         manager.control(run_id, "steer", message=payload.message, event_id=f"steer:{steer['steer_id']}")
         request.app.state.agent.sessions.consume_run_steers(run_id, thread_id, stage="research_lead")
@@ -857,11 +673,7 @@ def _badcase_payload(candidate: dict) -> dict:
     }
 
 
-@router.get(
-    "/workspace/badcases",
-    response_model=list[BadcaseCandidateResponse],
-    dependencies=[Depends(require_api_key)],
-)
+@protected.get("/workspace/badcases", response_model=list[schemas.BadcaseCandidateResponse])
 def list_badcases(request: Request, limit: int = 50) -> list[dict]:
     """List content-free feedback candidates for the local review workflow."""
     return [
@@ -870,43 +682,28 @@ def list_badcases(request: Request, limit: int = 50) -> list[dict]:
     ]
 
 
-@router.post(
-    "/runs/{run_id}/badcases",
-    response_model=BadcaseCandidateResponse,
-    dependencies=[Depends(require_api_key)],
-)
+@protected.post("/runs/{run_id}/badcases", response_model=schemas.BadcaseCandidateResponse)
 def create_badcase(
     run_id: str,
-    payload: BadcaseCreateRequest,
+    payload: schemas.BadcaseCreateRequest,
     request: Request,
     response: Response,
 ) -> dict:
     """Mark an existing run for review without copying its input or answer."""
-    manager = _manager_for_run(request, run_id)
-    if manager is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
-    run = manager.get(run_id)
-    if not run:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
-    events = []
-    if run_id.startswith(("chat-", "research-")):
-        events = request.app.state.agent.sessions.get_run_events(run_id, run["thread_id"])
+    _, run = _require_run(request, run_id)
+    events = _run_events(request, run_id, run)
     candidate, created = request.app.state.badcase_store.create_candidate(
         _run_payload(request, run, events),
         category=payload.category,
         note=payload.note,
     )
-    response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
+    response.status_code = 201 if created else 200
     return _badcase_payload(candidate)
 
 
-@router.get("/runs/{run_id}/events", dependencies=[Depends(require_api_key)])
+@protected.get("/runs/{run_id}/events")
 def stream_run_events(run_id: str, request: Request) -> StreamingResponse:
-    manager = _manager_for_run(request, run_id)
-    if manager is None:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
-    if not manager.get(run_id):
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
+    manager, _ = _require_run(request, run_id)
     return StreamingResponse(
         manager.stream(run_id),
         media_type="text/event-stream",
@@ -914,22 +711,15 @@ def stream_run_events(run_id: str, request: Request) -> StreamingResponse:
     )
 
 
-@router.post(
-    "/runs/{run_id}/cancel",
-    response_model=CancelRunResponse,
-    dependencies=[Depends(require_api_key)],
-)
+@protected.post("/runs/{run_id}/cancel", response_model=schemas.CancelRunResponse)
 def cancel_run(run_id: str, request: Request) -> dict:
     try:
-        manager = _manager_for_run(request, run_id)
-        if manager is None:
-            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="run not found")
-        run = manager.cancel(run_id)
+        run = _manager_for_run(request, run_id).cancel(run_id)
     except QueueUnavailableError:
-        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="run queue unavailable") from None
+        raise HTTPException(503, "run queue unavailable") from None
     if run is None:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail="run not found",
-        )
+        raise HTTPException(409, "run not found")
     return {"run_id": run_id, "status": run["status"]}
+
+
+router.include_router(protected)

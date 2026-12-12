@@ -20,6 +20,7 @@ export interface TimelineInputEvent {
   status?: string;
   tool?: string;
   call_id?: string;
+  purpose?: string;
   /** Present on token events; ignored here, declared so token shapes type-check. */
   text?: string;
   at_ms?: number;
@@ -42,6 +43,7 @@ export interface TimelineStage {
 }
 
 export interface TimelineToolCall {
+  purpose?: string;
   tool: string;
   status: string;
   durationMs: number | null;
@@ -98,6 +100,7 @@ export function buildTimeline(
       if (event.tool) {
         const existing = event.call_id ? toolCalls.get(event.call_id) : undefined;
         if (existing) {
+          existing.purpose ??= event.purpose;
           if (event.status !== "running" || existing.status === "running") {
             existing.status = event.status || existing.status;
             existing.durationMs = finite(event.duration_ms) ?? existing.durationMs;
@@ -106,6 +109,7 @@ export function buildTimeline(
         }
         const call = {
           tool: event.tool,
+          purpose: event.purpose,
           status: event.status || "completed",
           durationMs: finite(event.duration_ms),
           atMs: finite(event.at_ms),

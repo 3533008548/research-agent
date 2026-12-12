@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>BJOR · 选区问答</title><link rel="stylesheet" href="/reader.css"><script defer src="/reader.js"></script></head><body>
+<header><div class="brand"><span aria-hidden="true" class="logo">R</span>Research Agent <span class="slash">/</span> <span class="product">论文阅读器</span></div><div class="paper-meta">IEEE WCNC <b>2025</b></div></header>
+<main><div class="workbench" id="workbench">
+<div class="tabbar" id="centerTabs" aria-label="工作台标签"><button id="paperTab" class="worktab active">BJOR 论文</button><button id="chatTab" class="worktab movable" draggable="true" aria-keyshortcuts="Alt+Shift+ArrowRight Alt+Shift+ArrowLeft" title="拖到右侧栏，或按 Alt+Shift+→">⠿　当前会话</button></div>
+<section class="reading" id="readerPanel" aria-label="PDF 原文">
+<div class="paper-title"><span class="paper-name">BJOR</span><div><h1>Enabling High-Reliable Routing for Non-Disjoint Redundant Paths in Time-Sensitive Networks</h1><p>Kangzhe Zhao et al. <span>·</span> IEEE WCNC 2025</p></div></div>
+<div class="toolbar"><div class="modes" role="group" aria-label="选区方式"><button id="textMode" aria-pressed="false">Ⅰ　选文字</button><button id="areaMode" aria-pressed="true">▧　框选区域</button></div>
+<div class="paging"><button id="prev" title="上一页" aria-label="上一页">‹</button><select id="pages" aria-label="当前页"></select><button id="next" title="下一页" aria-label="下一页">›</button></div><div class="zoom"><button id="smaller" aria-label="缩小">−</button><output id="scale">100%</output><button id="larger" aria-label="放大">＋</button></div></div>
+<div id="view" class="view" tabindex="0" aria-label="论文页面"><div id="paper" class="area-mode"><img id="scan" alt="论文原页" draggable="false"><div id="lines"></div><div id="marks" aria-hidden="true"></div><div id="dragbox" hidden></div></div></div>
+<div class="selection-footer"><div id="hint" class="hint" role="status">正在打开论文…</div></div>
+<div class="examples"><span>试选原文</span><div id="presets"></div></div>
+</section>
+<div id="centerChat" class="host" hidden></div></div>
+<aside id="rightPane" aria-label="右侧栏"><div id="rightTabs" class="tabbar"><span id="rightTitle">右侧栏</span><button id="moveBack" class="link" hidden>移回工作台</button></div>
+<div class="dock-empty" id="dockEmpty"><div><h2>在右侧打开会话</h2><p>将「当前会话」标签拖到这里，即可一边读论文，一边提问。</p><button id="dockNow">在右侧打开 →</button></div></div>
+<div id="rightChat" class="host" hidden></div></aside></main>
+<section id="chatSurface" class="chat-surface" aria-label="当前会话" hidden>
+<div class="messages" id="messages" role="log" aria-label="会话消息"><div id="chatEmpty"><h2>从论文里选一处，开始聊</h2><p>选中文字或框住图表，引用会出现在下方，输入你的问题后即可发送。</p></div><div id="conversation"></div></div>
+<form id="askForm"><label for="question" id="qlabel">会话输入框</label><div id="cards"></div><textarea id="question" rows="3" maxlength="3500" placeholder="给当前会话发消息…"></textarea><div class="sendrow"><button type="button" class="link" id="compare" hidden>＋ 加一处对照</button><small id="sendHint">Ctrl / ⌘ + Enter 发送</small><button class="send" id="send" type="submit" disabled>发送给 Codex ↗</button></div><div id="status" aria-live="polite"></div></form>
+</section></body></html>

@@ -152,3 +152,15 @@ test("empty input still yields the pipeline skeleton", () => {
   assert.equal(hasMeasuredTiming(timeline), false);
   assert.equal(measuredTotalMs(timeline), 0);
 });
+test("keeps each parallel call's purpose across terminal events and replay", () => {
+  const { tools } = buildTimeline([
+    { type: "tool", tool: "query_papers", call_id: "a", status: "completed" },
+    { type: "tool", tool: "query_papers", call_id: "b", status: "running", purpose: "寻找反例或相互矛盾的证据" },
+    { type: "tool", tool: "query_papers", call_id: "a", status: "running", purpose: "核对原文是否支持当前结论" },
+    { type: "tool", tool: "query_papers", call_id: "b", status: "failed" },
+  ]);
+  assert.deepEqual(tools.map(call => [call.status, call.purpose]), [
+    ["completed", "核对原文是否支持当前结论"],
+    ["failed", "寻找反例或相互矛盾的证据"],
+  ]);
+});

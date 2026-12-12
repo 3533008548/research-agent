@@ -7,7 +7,7 @@ runtime/
 backups/
 evals/reports/*.json
 
-# Secrets stay on the host and are injected by Docker Compose at runtime.
+# Local environment files can contain credentials.
 .env
 .env.*
 !.env.example

@@ -7,6 +7,7 @@ import {
   createSession,
   deleteSession,
   getRun,
+  initialRun,
   getSessionMessages,
   getSessionUsage,
   listSessionRuns,
@@ -247,30 +248,21 @@ export function useConversation({
     }
   }
 
-  async function selectSession(sessionId: string) {
-    if (sessionId === activeSessionRef.current && getSession(sessionId).loaded) {
+  async function selectSession(sessionId?: string) {
+    if (sessionId !== undefined && sessionId === activeSessionRef.current && getSession(sessionId).loaded) {
       setActiveWorkbenchTabId("chat");
       return;
     }
     try {
       const selection = ++navigation.current;
+      if (sessionId === undefined) {
+        const session = await createSession(apiKey);
+        setSessions((current) => [session, ...current]);
+        if (selection !== navigation.current) return;
+        sessionId = session.thread_id;
+      }
       await loadSession(sessionId);
-      if (selection != navigation.current) return;
-      setActiveWorkbenchTabId("chat");
-      setNotice(null);
-    } catch (error) {
-      setNotice({ kind: "error", text: userFacingError(error) });
-    }
-  }
-
-  async function startSession() {
-    try {
-      const selection = ++navigation.current;
-      const session = await createSession(apiKey);
-      setSessions((current) => [session, ...current]);
-      if (selection != navigation.current) return;
-      await loadSession(session.thread_id);
-      if (selection != navigation.current) return;
+      if (selection !== navigation.current) return;
       setActiveWorkbenchTabId("chat");
       setNotice(null);
     } catch (error) {
@@ -396,23 +388,7 @@ export function useConversation({
           setDraft(current => current === draft ? "" : current);
         }
       }
-      const run: Run = {
-        run_id: started.run_id,
-        kind: started.kind,
-        session_id: started.session_id,
-        project_id: started.project_id,
-        status: started.status,
-        model: "",
-        answer: "",
-        duration_ms: null,
-        metrics: {},
-        error_type: "",
-        created_at: "",
-        updated_at: "",
-        completed_at: null,
-        events: [],
-        steers: [],
-      };
+      const run = initialRun(started);
       if (started.kind === "research" && started.project_id) {
         const detail = await getRun(apiKey, started.run_id);
         setCurrentRun(detail);
@@ -503,46 +479,10 @@ export function useConversation({
   }, [apiKey, loadSession]);
 
   return {
-    syncResearchProject,
-    sessionRunStatuses,
-    canSteerCurrentRun,
-    loadWorkspace,
-    sessions,
-    activeSessionId,
-    messages,
-    sessionUsage,
-    draft,
-    mode,
-    researchScope,
-    currentRun,
-    runEvents,
-    isSending,
-    isCancelling,
-    attachment,
-    paperReferences,
-    setPaperReferences,
-    isUploading,
-    setDraft,
-    setMode,
-    setResearchScope,
-    setMessages,
-    setCurrentRun,
-    setRunEvents,
-    setIsSending,
-    setAttachment,
-    setActiveSessionId,
-    setSessions,
-    setSessionUsage,
-    messageListRef,
-    uploadInputRef,
-    loadSession,
-    selectSession,
-    startSession,
-    removeActiveSession,
-    sendMessage,
-    stopCurrentRun,
-    retryCurrentChat,
-    uploadAttachment,
-    selectAttachment,
+    syncResearchProject, sessionRunStatuses, canSteerCurrentRun, loadWorkspace, sessions, activeSessionId,
+    messages, sessionUsage, draft, mode, researchScope, currentRun, runEvents, isSending, isCancelling,
+    attachment, paperReferences, setPaperReferences, isUploading, setDraft, setMode, setResearchScope,
+    setAttachment, setSessionUsage, messageListRef, uploadInputRef, selectSession, startSession: () => selectSession(),
+    removeActiveSession, sendMessage, stopCurrentRun, retryCurrentChat, selectAttachment,
   };
 }

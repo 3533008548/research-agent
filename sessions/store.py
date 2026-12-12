@@ -447,17 +447,9 @@ class SessionStore:
                 "WHERE thread_id=? ORDER BY id DESC LIMIT 80",
                 (thread_id,),
             ).fetchall()
-            ranked = sorted(
-                (dict(row) for row in rows),
-                key=lambda item: (
-                    self._lexical_score(text, str(item["content"])), int(item["id"]),
-                ),
-                reverse=True,
-            )
-            return [
-                item for item in ranked
-                if self._lexical_score(text, str(item["content"])) > 0
-            ][:capped_limit]
+            ranked = [(self._lexical_score(text, str(row["content"])), row) for row in rows]
+            ranked.sort(key=lambda pair: (pair[0], int(pair[1]["id"])), reverse=True)
+            return [dict(row) for score, row in ranked if score > 0][:capped_limit]
         return [dict(row) for row in rows]
 
     @staticmethod
@@ -495,10 +487,8 @@ class SessionStore:
     @classmethod
     def _research_row(cls, row: sqlite3.Row) -> dict[str, Any]:
         item = dict(row)
-        item["plan"] = cls._decode_json(item.pop("plan_json", "{}"), {})
-        item["evidence"] = cls._decode_json(item.pop("evidence_json", "[]"), [])
-        item["critique"] = cls._decode_json(item.pop("critique_json", "{}"), {})
-        item["trace"] = cls._decode_json(item.pop("trace_json", "{}"), {})
+        for key, default in (("plan", {}), ("evidence", []), ("critique", {}), ("trace", {})):
+            item[key] = cls._decode_json(item.pop(f"{key}_json", None), default)
         return item
 
     @classmethod
@@ -509,10 +499,7 @@ class SessionStore:
         return item
 
 
-    @staticmethod
-    def _safe_event_metrics(metrics: dict[str, Any] | None) -> dict[str, int | float]:
-        """Keep only bounded aggregate metrics; traces must never contain payloads."""
-        return safe_metrics(metrics)
+    _safe_event_metrics = staticmethod(safe_metrics)
 
     @_synchronized
     def create_research_run(
@@ -584,7 +571,6 @@ class SessionStore:
         ).fetchall()
         return [self._chat_row(row) for row in rows]
 
-
     @_synchronized
     def run_status_counts(self) -> dict[str, dict[str, int]]:
         """Return global, payload-free operational counts for API metrics."""
@@ -597,7 +583,6 @@ class SessionStore:
             ).fetchall()
             counts[kind] = {str(row["status"]): int(row["count"]) for row in rows}
         return counts
-
 
     @_synchronized
     def update_chat_run(
@@ -614,32 +599,22 @@ class SessionStore:
         if not existing:
             return None
         now = self._now()
-        values: dict[str, Any] = {"run_id": run_id, "updated_at": now}
-        sets = ["updated_at=:updated_at"]
+        values: dict[str, Any] = {"updated_at": now}
         if status is not None:
             values["status"] = str(status)[:40]
-            sets.append("status=:status")
             if status in {"completed", "failed", "cancelled"}:
                 values["completed_at"] = now
-                sets.append("completed_at=:completed_at")
         if answer is not None:
-            values["answer"] = str(answer)
-            sets.append("answer_text=:answer")
+            values["answer_text"] = str(answer)
         if duration_ms is not None:
             values["duration_ms"] = round(float(duration_ms), 1)
-            sets.append("duration_ms=:duration_ms")
         if metrics is not None:
-            values["metrics_json"] = json.dumps(
-                self._safe_event_metrics(metrics), ensure_ascii=False, separators=(",", ":"),
-            )
-            sets.append("metrics_json=:metrics_json")
+            values["metrics_json"] = json.dumps(self._safe_event_metrics(metrics), ensure_ascii=False, separators=(",", ":"))
         if error_type is not None:
             values["error_type"] = str(error_type)[:120]
-            sets.append("error_type=:error_type")
+        sets = ", ".join(f"{key}=:{key}" for key in values)
         with self._conn:
-            self._conn.execute(
-                f"UPDATE chat_runs SET {', '.join(sets)} WHERE run_id=:run_id", values,
-            )
+            self._conn.execute(f"UPDATE chat_runs SET {sets} WHERE run_id=:run_id", {**values, "run_id": run_id})
         return self.get_chat_run(run_id)
 
     def _prune_chat_runs(self, thread_id: str, keep: int = 100) -> None:
@@ -854,25 +829,17 @@ class SessionStore:
         existing = self.get_research_run(run_id)
         if not existing:
             return None
-        values: dict[str, Any] = {"run_id": run_id, "updated_at": self._now()}
-        sets = ["updated_at=:updated_at"]
-        updates = {
-            "status": status,
-            "plan_json": json.dumps(plan, ensure_ascii=False, separators=(",", ":")) if plan is not None else None,
-            "evidence_json": json.dumps(evidence, ensure_ascii=False, separators=(",", ":")) if evidence is not None else None,
-            "critique_json": json.dumps(critique, ensure_ascii=False, separators=(",", ":")) if critique is not None else None,
-            "final_answer": final_answer,
-            "trace_json": json.dumps(trace, ensure_ascii=False, separators=(",", ":")) if trace is not None else None,
-        }
-        for column, value in updates.items():
+        values: dict[str, Any] = {"updated_at": self._now()}
+        if status is not None:
+            values["status"] = status
+        for key, value in (("plan", plan), ("evidence", evidence), ("critique", critique), ("trace", trace)):
             if value is not None:
-                values[column] = value
-                sets.append(f"{column}=:{column}")
+                values[f"{key}_json"] = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+        if final_answer is not None:
+            values["final_answer"] = final_answer
+        sets = ", ".join(f"{key}=:{key}" for key in values)
         with self._conn:
-            self._conn.execute(
-                f"UPDATE research_runs SET {', '.join(sets)} WHERE run_id=:run_id",
-                values,
-            )
+            self._conn.execute(f"UPDATE research_runs SET {sets} WHERE run_id=:run_id", {**values, "run_id": run_id})
         return self.get_research_run(run_id)
 
     @_synchronized
@@ -883,23 +850,22 @@ class SessionStore:
             (run_id, run_id)).fetchone()
         return str(row['thread_id']) if row else ''
 
+    def _thread_tables(self) -> tuple[list[str], list[str]]:
+        tables = [row["name"] for row in self._conn.execute("SELECT name FROM sqlite_master WHERE type='table'")]
+        checkpoints = [
+            name for name in tables
+            if name not in {"agent_sessions", "agent_session_usage"} and self._table_has_column(name, "thread_id")
+        ]
+        return tables, checkpoints
+
     @_synchronized
     def delete(self, thread_id: str) -> bool:
         """硬删除一个会话及全部 LangGraph checkpoint 关联行。"""
         if not self.get(thread_id):
             return False
-        session_tables = {"agent_sessions", "agent_session_usage"}
-        rows = self._conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table'"
-        ).fetchall()
-        checkpoint_tables = [
-            row["name"]
-            for row in rows
-            if row["name"] not in session_tables
-            and self._table_has_column(row["name"], "thread_id")
-        ]
+        tables, checkpoint_tables = self._thread_tables()
         with self._conn:
-            if any(row['name'] == 'tool_results' for row in rows):
+            if "tool_results" in tables:
                 self._conn.execute('''DELETE FROM tool_results WHERE session_id=? OR run_id IN (
                     SELECT run_id FROM chat_runs WHERE thread_id=? UNION
                     SELECT run_id FROM research_runs WHERE thread_id=? UNION
@@ -919,16 +885,7 @@ class SessionStore:
         这类行来自早期版本的删除缺陷，当前 UI 无法访问它们。迁移完
         ``research-main`` 后调用，可避免已删除对话长期残留在数据库中。
         """
-        session_tables = {"agent_sessions", "agent_session_usage"}
-        rows = self._conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table'"
-        ).fetchall()
-        checkpoint_tables = [
-            row["name"]
-            for row in rows
-            if row["name"] not in session_tables
-            and self._table_has_column(row["name"], "thread_id")
-        ]
+        _, checkpoint_tables = self._thread_tables()
         deleted: dict[str, int] = {}
         with self._conn:
             for table in checkpoint_tables:

@@ -133,7 +133,7 @@ class _E2EAgent:
                         'response_body': 'E2E_PRIVATE_TOOL_RESPONSE'})
                 return "❌ E2E_PRIVATE_TOOL_RESULT" if name == "read_pdf" else "E2E_PRIVATE_TOOL_RESULT"
             runtime = ToolRuntime(ToolExecutionContext(), event_callback=emit, executor=execute)
-            runtime.execute("query_papers", {"query": "E2E_PRIVATE_TOOL_ARGUMENT"})
+            runtime.execute("query_papers", {"query": "E2E_PRIVATE_TOOL_ARGUMENT"}, purpose="补齐已有证据的缺口")
             runtime.execute('describe_image' if message == '__vision_timeout__' else 'read_pdf', {"url_or_path": "E2E_PRIVATE_TOOL_ARGUMENT"})
             # A finished tool/model stage must not mark the whole run as completed.
             _kwargs["on_progress"]({"type": "status", "stage": "model", "status": "completed"})
@@ -259,7 +259,9 @@ def create_e2e_app(data_dir: str, redis_url: str = "", port: int = 0):
             for queued in store.jobs(project_id):
                 if queued["role"].startswith("researcher"):
                     job = store.claim(queued["job_id"])
-                    store.record_activity(job, {"type": "tool_started", "tool": "query_papers", "call_id": job["job_id"]})
+                    purpose = "核对原文是否支持当前结论" if job["role"] == "researcher1" else "寻找反例或相互矛盾的证据"
+                    store.record_activity(job, {"type": "tool_started", "tool": "query_papers",
+                                                "call_id": job["job_id"], "purpose": purpose})
         else:
             for job in store.jobs(project_id):
                 if job["role"].startswith("researcher"):

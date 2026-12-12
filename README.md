@@ -6,17 +6,6 @@
 
 **Windows 桌面端**适合在个人电脑上管理论文。下载安装程序，打开「Research Assistant」，在「设置 → 通用」填写模型 API Key。阅读 PDF 和写批注可以直接使用。桌面端自带 Python 后端，任务保存在本机 SQLite 队列中。[下载 Windows 安装包](https://github.com/3533008548/research-agent/releases/latest)
 
-**Docker Compose** 适合在浏览器中使用完整工作台。从仓库根目录执行以下命令（PowerShell）。先复制配置模板，在生成的 `.env` 中填写 `DEEPSEEK_API_KEY`，再启动服务。
-
-```powershell
-Copy-Item .env.example .env
-# 填写 .env 后执行
-docker compose up -d --build
-docker compose ps
-```
-
-打开 [本机工作台](http://localhost:7860/)。Compose 会启动 FastAPI、Redis 和消费任务的 Worker。页面可打开但任务一直排队时，运行 `docker compose logs --tail=100 api-worker redis` 查看后台状态。接口列表与请求示例可在运行中的 [API 文档](http://localhost:7860/docs) 查看。
-
 ## 从一篇论文开始
 
 1. **阅读并做笔记。** 在论文库导入 PDF，打开阅读标签。新论文入库后会在后台分块并翻译全文。原文和中文 PDF 保存在数据目录的 `primary/papers/library/<论文名>/`。点击「查看译文」可在右栏对照阅读，完成提醒可直接打开译文。可向助手查询进度、暂停任务或从断点继续。鼠标移到任一侧段落会高亮另一侧的对应内容。划选原文可附到当前对话或添加批注。把对话标签拖到右栏，即可对照原页阅读回复。
@@ -28,13 +17,12 @@ docker compose ps
 
 | 设置 | 用途 |
 | --- | --- |
-| `DEEPSEEK_API_KEY` | 模型服务密钥。桌面端可在设置中保存，Compose 从 `.env` 读取 |
-| `UI_PORT` | Compose 在宿主机监听的端口，默认 `7860` |
+| `DEEPSEEK_API_KEY` | 模型服务密钥。桌面端可在设置中保存 |
 | `API_AUTH_REQUIRED`、`API_AUTH_TOKEN` | 对外提供 API 时启用鉴权，并为客户端配置令牌 |
-| `APP_DATA_DIR` | 源码运行时的数据根目录，默认 `./runtime`。Compose 将宿主机的 `./runtime` 挂载到容器 |
+| `APP_DATA_DIR` | 源码运行时的数据根目录，默认 `./runtime` |
 | `config.yaml` | 模型、RAG、每日检索和外部 MCP 服务配置。[查看默认配置](config.yaml) |
 
-`runtime/primary/` 保存原始 PDF、批注数据库、会话和设置。`runtime/derived/` 包含索引、图片和模型缓存，其中的 `redis/` 还保存队列持久化文件。迁移完整工作区时，先停止使用这份数据的服务，再复制整个 `runtime/`。Windows 桌面端默认使用 `%APPDATA%/research-assistant-desktop/runtime`，也可在设置中选择现有数据目录。同一份数据应由一个部署写入。
+`runtime/primary/` 保存原始 PDF、批注数据库、会话和设置。`runtime/derived/` 包含索引、图片和模型缓存，旧部署的 `redis/` 子目录可能还保存着队列持久化文件。迁移完整工作区时，先停止使用这份数据的服务，再复制整个 `runtime/`。Windows 桌面端默认使用 `%APPDATA%/research-assistant-desktop/runtime`，也可在设置中选择现有数据目录。同一份数据应由一个部署写入。
 
 ## 源码开发与接入
 
@@ -76,7 +64,7 @@ npm --prefix frontend test
 node --test desktop/tests/updater.test.cjs
 ```
 
-严格发布门禁使用离线夹具和模拟状态。完整单测、浏览器回归及容器检查使用的依赖和命令见 [CI 配置](.github/workflows/test.yml)。
+严格发布门禁使用离线夹具和模拟状态。单元测试、桌面更新测试及浏览器功能回归的依赖和命令见 [CI 配置](.github/workflows/test.yml)。
 
 在 Windows 上运行以下命令构建桌面安装包。产物位于 `desktop/release/`。校验命令会检查版本、SHA-512 和更新清单。发布脚本默认创建 GitHub 草稿，可读取本机 `desktop/releases/<版本>.md`，缺省时使用 GitHub 生成的发行说明。
 

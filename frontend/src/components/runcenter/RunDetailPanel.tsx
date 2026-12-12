@@ -43,13 +43,21 @@ export function RunDetailPanel({
       return;
     }
     let cancelled = false;
+    setEvents([]);
     setLoading(true);
     setError("");
     setErrorDetails(run.error_details);
     setErrorType(run.error_type);
     const request = run.kind === "daily"
       ? getDailyRunDetail(apiKey, run.run_id).then((detail) => ({ events: detail.events ?? [], error_details: run.error_details, error_type: run.error_type }))
-      : getRun(apiKey, run.run_id).then((detail) => ({ events: detail.events ?? [], error_details: detail.error_details, error_type: detail.error_type }));
+      : getRun(apiKey, run.run_id).then((detail) => ({
+          events: [
+            ...(detail.events ?? []),
+            ...(detail.research?.activity ?? []).filter(event => event.type === "tool"),
+          ],
+          error_details: detail.error_details,
+          error_type: detail.error_type,
+        }));
     request
       .then((loaded) => {
         if (!cancelled) {

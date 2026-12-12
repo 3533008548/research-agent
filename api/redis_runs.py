@@ -90,14 +90,13 @@ class RedisChatRunBroker:
             raise QueueUnavailableError("Redis is unavailable") from exc
 
     def enqueue(self, run_id: str, session_id: str, message: str) -> str:
+        return self._enqueue("chat", run_id=run_id, session_id=session_id, message=message)
+
+    def _enqueue(self, queue: str, **fields: str) -> str:
         try:
-            item_id = self._redis.xadd(
-                self.queue_key,
-                {"run_id": run_id, "session_id": session_id, "message": message},
-            )
-            return str(item_id)
+            return str(self._redis.xadd(self.queue_key, fields))
         except Exception as exc:
-            raise QueueUnavailableError("could not enqueue chat run") from exc
+            raise QueueUnavailableError(f"could not enqueue {queue} run") from exc
 
     def _ensure_group(self) -> None:
         try:
@@ -349,18 +348,10 @@ class RedisResearchRunBroker(RedisChatRunBroker):
         self, run_id: str, session_id: str, query: str, scope: str, *, resume: bool = False,
         job_id: str = "",
     ) -> str:
-        try:
-            item_id = self._redis.xadd(
-                self.queue_key,
-                {
-                    "run_id": run_id, "session_id": session_id, "query": query,
-                    "scope": scope, "resume": "1" if resume else "0",
-                    "job_id": job_id,
-                },
-            )
-            return str(item_id)
-        except Exception as exc:
-            raise QueueUnavailableError("could not enqueue research run") from exc
+        return self._enqueue(
+            "research", run_id=run_id, session_id=session_id, query=query,
+            scope=scope, resume="1" if resume else "0", job_id=job_id,
+        )
 
     @staticmethod
     def _decode_job(message_id: str, fields: dict[str, Any]) -> QueuedResearchRun | None:
@@ -395,10 +386,7 @@ class RedisDailyRunBroker(RedisChatRunBroker):
         return f"{self.prefix}:daily-workers"
 
     def enqueue(self, run_id: str, kind: str) -> str:
-        try:
-            return str(self._redis.xadd(self.queue_key, {"run_id": run_id, "kind": kind}))
-        except Exception as exc:
-            raise QueueUnavailableError("could not enqueue daily run") from exc
+        return self._enqueue("daily", run_id=run_id, kind=kind)
 
     @staticmethod
     def _decode_job(message_id: str, fields: dict[str, Any]) -> QueuedDailyRun | None:
@@ -410,7 +398,36 @@ class RedisDailyRunBroker(RedisChatRunBroker):
             return None
 
 
-class RedisChatRunManager:
+class _RedisRunStream:
+    """Stream live events and recover the terminal event from persisted state."""
+
+    broker: RedisChatRunBroker
+
+    def stream(self, run_id: str) -> Iterator[str]:
+        run = self.get(run_id)
+        if not run:
+            raise KeyError(run_id)
+        yield format_sse({"type": "status", "status": run["status"], "run_id": run_id})
+        cursor = "0-0"
+        while True:
+            events, cursor = self.broker.events(run_id, cursor)
+            for event in events:
+                yield format_sse(event)
+                if event.get("type") == "done":
+                    return
+            run = self.get(run_id)
+            if not run:
+                return
+            if run.get("status") in _TERMINAL_STATUSES:
+                yield format_sse(self._done_event(run_id, run))
+                return
+            yield ": keep-alive\\n\\n"
+
+    def _done_event(self, run_id: str, run: dict) -> dict:
+        return {"type": "done", "status": run["status"]}
+
+
+class RedisChatRunManager(_RedisRunStream):
     """HTTP-side manager: persist metadata, enqueue work, stream Redis events."""
 
     def __init__(self, agent, broker: RedisChatRunBroker) -> None:
@@ -463,29 +480,14 @@ class RedisChatRunManager:
             if run.get("status") not in _TERMINAL_STATUSES:
                 self.cancel(str(run["run_id"]))
 
-    def stream(self, run_id: str) -> Iterator[str]:
-        run = self.get(run_id)
-        if not run:
-            raise KeyError(run_id)
-        yield format_sse({"type": "status", "status": run["status"], "run_id": run_id})
-        cursor = "0-0"
-        while True:
-            events, cursor = self.broker.events(run_id, cursor)
-            for event in events:
-                yield format_sse(event)
-                if event.get("type") == "done":
-                    return
-            run = self.get(run_id)
-            if not run:
-                return
-            if run.get("status") in _TERMINAL_STATUSES:
-                details = latest_error_details(self.agent.sessions.get_run_events(run_id)) if run["status"] == "failed" else {}
-                yield format_sse({
-                    "type": "done", "status": run["status"], "answer": run.get("answer", ""),
-                    **({"error_details": details} if details else {}),
-                })
-                return
-            yield ": keep-alive\n\n"
+    def _done_event(self, run_id: str, run: dict) -> dict:
+        done = {**super()._done_event(run_id, run), "answer": run.get("answer", "")}
+        if run["status"] == "failed":
+            details = latest_error_details(self.agent.sessions.get_run_events(run_id))
+            if details:
+                done["error_details"] = details
+        return done
+
 
 class _RedisRunWorker:
     """Shared Redis Streams polling and cooperative-cancellation plumbing."""
@@ -551,6 +553,20 @@ class _RedisRunWorker:
     def run_forever(self) -> None:
         from api.run_dispatcher import RunDispatcher
         RunDispatcher({"run": (self, 1)}).run_forever()
+
+    def _steer_callbacks(self, job):
+        def consume_steers(stage: str) -> list[dict[str, Any]]:
+            return self.agent.sessions.consume_run_steers(
+                job.run_id, job.session_id, stage=stage,
+            )
+
+        def on_steer(_stage: str, _count: int) -> None:
+            self._publish(job.run_id, {
+                "type": "status", "status": "running", "stage": "steer_consumed",
+                "run_id": job.run_id,
+            })
+
+        return {"steer_provider": consume_steers, "on_steer": on_steer}
 
     def _cancel_monitor(self, run_id: str) -> tuple[threading.Event, threading.Event, threading.Thread]:
         cancel_event = getattr(self._execution_local, "cancel_event", None) or threading.Event()
@@ -620,17 +636,6 @@ class RedisChatRunWorker(_RedisRunWorker):
             if token and not cancel_event.is_set():
                 self._publish(job.run_id, {"type": "token", "text": token})
 
-        def consume_steers(stage: str) -> list[dict[str, Any]]:
-            return self.agent.sessions.consume_run_steers(
-                job.run_id, job.session_id, stage=stage,
-            )
-
-        def on_steer(_stage: str, _count: int) -> None:
-            self._publish(job.run_id, {
-                "type": "status", "status": "running", "stage": "steer_consumed",
-                "run_id": job.run_id,
-            })
-
         try:
             answer = self.agent.step(
                 job.message,
@@ -638,8 +643,7 @@ class RedisChatRunWorker(_RedisRunWorker):
                 run_id=job.run_id,
                 cancel_event=cancel_event,
                 on_token=on_token,
-                steer_provider=consume_steers,
-                on_steer=on_steer,
+                **self._steer_callbacks(job),
                 on_progress=lambda event: self._publish(job.run_id, event),
             )
             self._check_execution()
@@ -702,35 +706,6 @@ def _safe_status_event(event: dict[str, Any]) -> dict[str, Any]:
     if details:
         payload["error_details"] = details
     return payload
-
-
-class _RedisRunStream:
-    """Shared read/cancel/SSE behavior for persisted Redis-backed run records."""
-
-    broker: RedisChatRunBroker
-
-    def _stream(self, run_id: str, *, answer_key: str = "answer") -> Iterator[str]:
-        run = self.get(run_id)
-        if not run:
-            raise KeyError(run_id)
-        yield format_sse({"type": "status", "status": run["status"], "run_id": run_id})
-        cursor = "0-0"
-        while True:
-            events, cursor = self.broker.events(run_id, cursor)
-            for event in events:
-                yield format_sse(event)
-                if event.get("type") == "done":
-                    return
-            run = self.get(run_id)
-            if not run:
-                return
-            if run.get("status") in _TERMINAL_STATUSES:
-                done = {"type": "done", "status": run["status"]}
-                if answer_key and run.get(answer_key):
-                    done["answer"] = run[answer_key]
-                yield format_sse(done)
-                return
-            yield ": keep-alive\\n\\n"
 
 
 class RedisResearchRunManager(_RedisRunStream):
@@ -868,7 +843,13 @@ class RedisResearchRunManager(_RedisRunStream):
     def stream(self, run_id: str) -> Iterator[str]:
         if self.projects.get(run_id):
             return self._project_stream(run_id)
-        return self._stream(run_id, answer_key="final_answer")
+        return super().stream(run_id)
+
+    def _done_event(self, run_id: str, run: dict) -> dict:
+        done = super()._done_event(run_id, run)
+        if run.get("final_answer"):
+            done["answer"] = run["final_answer"]
+        return done
 
     def _project_stream(self, run_id):
         cursor = "0-0"
@@ -931,24 +912,12 @@ class RedisResearchRunWorker(_RedisRunWorker):
         )
         cancel_event, stop_monitor, monitor = self._cancel_monitor(job.run_id)
 
-        def consume_steers(stage: str) -> list[dict[str, Any]]:
-            return self.agent.sessions.consume_run_steers(
-                job.run_id, job.session_id, stage=stage,
-            )
-
-        def on_steer(_stage: str, _count: int) -> None:
-            self._publish(job.run_id, {
-                "type": "status", "status": "running", "stage": "steer_consumed",
-                "run_id": job.run_id,
-            })
-
         try:
             self.agent.research(
                 job.query, scope=job.scope, session_id=job.session_id, run_id=job.run_id,
                 resume=job.resume, cancel_event=cancel_event,
                 on_progress=lambda event: self._publish(job.run_id, _safe_status_event(event)),
-                steer_provider=consume_steers,
-                on_steer=on_steer,
+                **self._steer_callbacks(job),
             )
             self._check_execution()
             current = self.agent.sessions.get_research_run(job.run_id) or run
@@ -1022,29 +991,16 @@ class RedisDailyRunManager(_RedisRunStream):
             run_id = str(run["run_id"])
             self.scheduler.update_daily_run(run_id, status="queued")
             run = self.get(run_id) or run
-            try:
-                self.broker.enqueue(run_id, run_kind)
-                self.broker.publish(run_id, {"type": "status", "status": "queued", "run_id": run_id})
-            except QueueUnavailableError:
-                self.scheduler.update_daily_run(run_id, status="failed", error_text="QueueUnavailableError")
-                raise
-            self.scheduler.add_daily_agent_event(
-                run_id, "orchestrator", "queued", "",
-                event_type="status",
-                metadata=execution_metadata(
-                    "daily", runner=getattr(self.broker, "runner_name", "redis-worker"), toolset="daily-curated",
-                ),
-            )
-            return run
-        if kind == "search":
-            error = self.scheduler.validate_keyword(keyword or "")
-            if error:
-                raise ValueError(error)
-            keywords = [str(keyword).strip()]
         else:
-            keywords = self.scheduler.prepare_daily_keywords(retry=kind == "retry")
-        run = self.scheduler.create_daily_run(run_kind, keywords, status="queued")
-        run_id = str(run["run_id"])
+            if kind == "search":
+                error = self.scheduler.validate_keyword(keyword or "")
+                if error:
+                    raise ValueError(error)
+                keywords = [str(keyword).strip()]
+            else:
+                keywords = self.scheduler.prepare_daily_keywords(retry=kind == "retry")
+            run = self.scheduler.create_daily_run(run_kind, keywords, status="queued")
+            run_id = str(run["run_id"])
         try:
             self.broker.enqueue(run_id, run_kind)
             self.broker.publish(run_id, {"type": "status", "status": "queued", "run_id": run_id})
@@ -1058,7 +1014,7 @@ class RedisDailyRunManager(_RedisRunStream):
                 "daily", runner=getattr(self.broker, "runner_name", "redis-worker"), toolset="daily-curated",
             ),
         )
-        return self.get(run_id) or run
+        return run if kind == "resume" else (self.get(run_id) or run)
 
     def get(self, run_id: str) -> dict[str, Any] | None:
         return self.scheduler.get_daily_run(run_id)
@@ -1078,9 +1034,6 @@ class RedisDailyRunManager(_RedisRunStream):
                 run_id, "orchestrator", "cancelling", "", event_type="status",
             )
         return updated
-
-    def stream(self, run_id: str) -> Iterator[str]:
-        return self._stream(run_id, answer_key="")
 
 
 class RedisDailyRunWorker(_RedisRunWorker):

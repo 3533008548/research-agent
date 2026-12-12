@@ -175,6 +175,14 @@ class ScoreIndexTest(unittest.TestCase):
 
 
 class ScanScoreTest(unittest.TestCase):
+    def test_scan_and_index_keep_their_own_tie_order(self):
+        docs = [("beta", {}), ("alpha", {})]
+        terms = ["alpha", "beta"]
+        scanned = lexical.scan_score(docs, terms, 2)
+        indexed = lexical.score_index(lexical.build_index(docs), terms, 2)
+        self.assertEqual([item["text"] for item in scanned], ["beta", "alpha"])
+        self.assertEqual(indexed, scanned[::-1])
+
     def test_matches_index_path(self):
         terms = lexical.query_terms("attention diffusion")
         indexed = lexical.score_index(lexical.build_index(docs()), terms, 5)

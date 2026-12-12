@@ -1,64 +1,22 @@
-import type { Dispatch, SetStateAction } from "react";
-
+import type { useRunCenter } from "../../hooks/useRunCenter";
 import { RunCenterList } from "../runcenter/RunCenterList";
 import { RunDetailPanel } from "../runcenter/RunDetailPanel";
 import { badcaseCategoryLabel } from "../../lib/labels";
-import type { BadcaseCandidate, BadcaseCategory, Run, SessionUsage } from "../../types";
+import type { BadcaseCategory, SessionUsage } from "../../types";
 
-/**
- * The run-centre workbench tab: recent runs, the selected run's detail, and
- * the badcase triage form.
- *
- * Extracted from `App.tsx` without behaviour change.  The badcase form only
- * ever stores a category, a run id and an optional redacted note — never the
- * conversation, the papers or the model output — and that constraint is
- * stated in the form's own copy so it stays visible to whoever reads it.
- */
-export function RunsPanel({
-  apiKey,
-  runs,
-  loading,
-  selectedRun,
-  selectedRunId,
-  sessionUsage,
-  badcases,
-  badcaseCategories,
-  badcaseSubmitting,
-  manualBadcaseRunId,
-  manualBadcaseCategory,
-  manualBadcaseNote,
-  onSelectRunForTimeline,
-  onSelectedRunIdChange,
-  onMarkRunAsBadcase,
-  onMarkManualBadcase,
-  onBadcaseCategoriesChange,
-  onManualBadcaseRunIdChange,
-  onManualBadcaseCategoryChange,
-  onManualBadcaseNoteChange,
-  onLoadRunCenter,
-}: {
+export function RunsPanel({ apiKey, center, sessionUsage }: {
   apiKey: string;
-  runs: Run[];
-  loading: boolean;
-  selectedRun: Run | null;
-  selectedRunId: string | null;
+  center: ReturnType<typeof useRunCenter>;
   sessionUsage: SessionUsage | null;
-  badcases: BadcaseCandidate[];
-  badcaseCategories: Record<string, BadcaseCategory>;
-  badcaseSubmitting: string | null;
-  manualBadcaseRunId: string;
-  manualBadcaseCategory: BadcaseCategory;
-  manualBadcaseNote: string;
-  onSelectRunForTimeline: (run: Run) => void;
-  onSelectedRunIdChange: (runId: string | null) => void;
-  onMarkRunAsBadcase: (run: Run) => void;
-  onMarkManualBadcase: () => void;
-  onBadcaseCategoriesChange: Dispatch<SetStateAction<Record<string, BadcaseCategory>>>;
-  onManualBadcaseRunIdChange: (value: string) => void;
-  onManualBadcaseCategoryChange: (value: BadcaseCategory) => void;
-  onManualBadcaseNoteChange: (value: string) => void;
-  onLoadRunCenter: () => void;
 }) {
+  const {
+    runCenterRuns: runs, runCenterLoading: loading, selectedRunId, setSelectedRunId, badcases,
+    badcaseCategories, setBadcaseCategories, badcaseSubmitting, selectRunForTimeline,
+    manualBadcaseRunId, manualBadcaseCategory, manualBadcaseNote,
+    setManualBadcaseRunId, setManualBadcaseCategory, setManualBadcaseNote,
+    markRunAsBadcase, markManualBadcase, loadRunCenter,
+  } = center;
+  const selectedRun = runs.find(run => run.run_id === selectedRunId) || null;
   return (
       <article className="utility-page" aria-label="运行中心">
         <header className="utility-page-heading">
@@ -67,7 +25,7 @@ export function RunsPanel({
             <h1>运行中心</h1>
             <p>查看当前会话及每日检索的近期任务；问题运行可记录为不含内容的 Badcase 候选。</p>
           </div>
-          <button className="button button-secondary" type="button" onClick={() => void onLoadRunCenter()} disabled={loading}>
+          <button className="button button-secondary" type="button" onClick={() => void loadRunCenter()} disabled={loading}>
             {loading ? "刷新中…" : "刷新"}
           </button>
         </header>
@@ -97,19 +55,19 @@ export function RunsPanel({
               selectedRunId={selectedRunId}
               badcaseCategories={badcaseCategories}
               badcaseSubmitting={badcaseSubmitting}
-              onSelect={onSelectRunForTimeline}
-              onBadcaseCategoryChange={(runId, category) => onBadcaseCategoriesChange((current) => ({
+              onSelect={selectRunForTimeline}
+              onBadcaseCategoryChange={(runId, category) => setBadcaseCategories((current) => ({
                 ...current,
                 [runId]: category,
               }))}
-              onMarkBadcase={(run) => void onMarkRunAsBadcase(run)}
+              onMarkBadcase={(run) => void markRunAsBadcase(run)}
             />
           </section>
 
           <RunDetailPanel
             apiKey={apiKey}
             run={selectedRun}
-            onClose={() => onSelectedRunIdChange(null)}
+            onClose={() => setSelectedRunId(null)}
           />
 
           <section className="daily-section">
@@ -133,7 +91,7 @@ export function RunsPanel({
               className="manual-badcase-form"
               onSubmit={(event) => {
                 event.preventDefault();
-                void onMarkManualBadcase();
+                void markManualBadcase();
               }}
             >
               <div>
@@ -142,13 +100,13 @@ export function RunsPanel({
               </div>
               <input
                 value={manualBadcaseRunId}
-                onChange={(event) => onManualBadcaseRunIdChange(event.target.value)}
+                onChange={(event) => setManualBadcaseRunId(event.target.value)}
                 placeholder="run_id，例如 chat-… 或 research-…"
                 aria-label="要标记的运行 ID"
               />
               <select
                 value={manualBadcaseCategory}
-                onChange={(event) => onManualBadcaseCategoryChange(event.target.value as BadcaseCategory)}
+                onChange={(event) => setManualBadcaseCategory(event.target.value as BadcaseCategory)}
                 aria-label="Badcase 分类"
               >
                 {(["retrieval_miss", "citation_quality", "answer_quality", "tool_failure", "performance", "safety", "other"] as BadcaseCategory[]).map((category) => (
@@ -157,7 +115,7 @@ export function RunsPanel({
               </select>
               <textarea
                 value={manualBadcaseNote}
-                onChange={(event) => onManualBadcaseNoteChange(event.target.value)}
+                onChange={(event) => setManualBadcaseNote(event.target.value)}
                 maxLength={500}
                 placeholder="可选脱敏备注（最多 500 字）"
                 aria-label="脱敏备注"

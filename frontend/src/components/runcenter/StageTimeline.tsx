@@ -1,3 +1,4 @@
+import { statusLabel } from "../../lib/labels";
 import {
   buildTimeline,
   hasMeasuredTiming,
@@ -47,19 +48,21 @@ export function StageTimeline({
             <h3>工具调用</h3>
             <span className="stage-timeline-note">{timeline.tools.length} 次</span>
           </div>
-          <ul className="tool-trace">
-            {timeline.tools.map((tool, index) => (
-              <li className="tool-trace-row" key={`${tool.tool}-${index}`}>
-                <span className="tool-trace-name">{tool.tool}</span>
-                <span className={`tool-trace-status tool-trace-${tool.status}`}>
-                  {tool.status === "completed" ? "完成" : tool.status}
-                </span>
-                <span className="tool-trace-duration">
-                  {tool.durationMs === null ? "—" : formatMs(tool.durationMs)}
-                </span>
-              </li>
-            ))}
-          </ul>
+          <table className="tool-trace" aria-label="工具调用">
+            <thead>
+              <tr><th scope="col">工具</th><th scope="col">调用目的</th><th scope="col">状态</th><th scope="col">耗时</th></tr>
+            </thead>
+            <tbody>
+              {timeline.tools.map((tool, index) => (
+                <tr className="tool-trace-row" key={`${tool.tool}-${index}`}>
+                  <td className="tool-trace-name">{tool.tool}</td>
+                  <td className="tool-trace-purpose">{tool.purpose || "未记录"}</td>
+                  <td className={`tool-trace-status tool-trace-${tool.status}`}>{statusLabel(tool.status)}</td>
+                  <td className="tool-trace-duration">{formatMs(tool.durationMs)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </>
       )}
     </div>

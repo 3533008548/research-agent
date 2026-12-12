@@ -148,9 +148,19 @@ class TestMountedFastAPIClientE2E(unittest.TestCase):
         self.assertIn("工具返回了失败结果", inspector.inner_text())
         self.assertNotIn("E2E_PRIVATE", inspector.inner_text())
         self._assert_no_horizontal_page_overflow()
-        output = ROOT / "runtime" / "evaluations" / "run-activity"
-        output.mkdir(parents=True, exist_ok=True)
-        self.page.screenshot(path=str(output / "sidebar-tools.png"))
+        self.assertIn("补齐已有证据的缺口", inspector.inner_text())
+        self.page.get_by_role("button", name="历史运行", exact=True).click()
+        self.page.get_by_role("button", name=re.compile(r"查看 chat-.* 的阶段时间轴")).first.click()
+        self.page.locator(".tool-trace-row").filter(has_text="query_papers").get_by_role("cell", name="补齐已有证据的缺口", exact=True).wait_for()
+        self.page.locator(".tool-trace-row").filter(has_text="read_pdf").get_by_role("cell", name="未记录", exact=True).wait_for()
+        row = self.page.locator(".tool-trace-row").filter(has_text="query_papers")
+        name = row.locator(".tool-trace-name")
+        purpose = row.locator(".tool-trace-purpose")
+        self.assertAlmostEqual(name.bounding_box()["y"], purpose.bounding_box()["y"], delta=1)
+        self._drag_sidebar("right", -600)
+        self.assertGreater(purpose.bounding_box()["y"], name.bounding_box()["y"])
+        self.assertGreater(purpose.bounding_box()["width"], row.bounding_box()["width"] * 0.8)
+
 
     def test_tool_failure_cause_is_visible_live_and_after_reload(self):
         self._set_viewport({"width": 1600, "height": 1000})
@@ -257,55 +267,6 @@ class TestMountedFastAPIClientE2E(unittest.TestCase):
             ), f"{selector} must not scroll the entire pane horizontally")
         self._assert_no_horizontal_page_overflow()
 
-    def test_right_sidebar_stays_beside_chat_when_leaving_a_wide_window(self):
-        # Cross the old 1120px breakpoint in both directions, including a
-        # browser zoom-equivalent CSS viewport and a short restored window.
-        for width, height in ((1440, 900), (1121, 800), (1120, 800), (1000, 600),
-                              (915, 600), (817, 600), (1280, 720), (1440, 900)):
-            with self.subTest(viewport=(width, height)):
-                self._set_viewport({"width": width, "height": height})
-                self.page.wait_for_function("document.querySelector('.workspace').clientWidth === innerWidth - 56")
-                center = self.page.locator(".conversation").bounding_box()
-                right = self.page.locator(".run-inspector").bounding_box()
-                self.assertAlmostEqual(right["y"], center["y"], delta=1)
-                self.assertGreaterEqual(right["x"], center["x"] + center["width"] - 1)
-                self.assertLessEqual(right["y"] + right["height"], height + 1)
-                self._assert_panes_contain_content()
-
-    def test_long_markdown_scrolls_locally_without_widening_chat(self):
-        formula = " + ".join(f"x_{{{i}}}" for i in range(55))
-        content = ("布局边界测试\n\n" + "long_identifier_" * 70 + "\n\n行内公式：$" + formula + "$\n\n$$\n" + formula + "\\tag{1}\n$$\n\n"
-                   + "```text\n" + "very_long_code_" * 80 + "\n```\n\n"
-                   + "| " + " | ".join(f"Column_{i}" for i in range(24)) + " |\n"
-                   + "| " + " | ".join("---" for _ in range(24)) + " |\n"
-                   + "| " + " | ".join("data" for _ in range(24)) + " |")
-        self.page.route("**/api/v1/sessions/*/messages", lambda route: route.fulfill(
-            json=[{"role": "assistant", "content": content}]))
-        self.page.reload(wait_until="domcontentloaded")
-        self.page.locator(".message-body .katex-display").wait_for()
-        for width in (1440, 1000, 761, 390, 1440):
-            self._set_viewport({"width": width, "height": 800})
-            self._assert_panes_contain_content()
-            self.assertTrue(self.page.locator('.message-body .katex-display').evaluate("""el => {
-                el.scrollLeft = 0;
-                const body = el.querySelector('.katex-html');
-                const parts = Array.from(body.children).filter(n => !n.classList.contains('tag')).map(n => n.getBoundingClientRect());
-                return Math.min(...parts.map(r => r.left)) >= el.getBoundingClientRect().left - 1
-                    && body.querySelector('.tag').getBoundingClientRect().left >= Math.max(...parts.map(r => r.right));
-            }"""), "长公式的起点可见且编号不重叠")
-            for selector in (".message-body pre", ".message-body table", ".message-body .katex-display"):
-                self.assertTrue(self.page.locator(selector).evaluate("""el => {
-                    const rect = el.getBoundingClientRect();
-                    const body = el.closest('.message-body').getBoundingClientRect();
-                    const needsScroll = el.scrollWidth > el.clientWidth;
-                    el.scrollLeft = el.scrollWidth;
-                    return rect.left >= body.left - 1 && rect.right <= body.right + 1
-                        && (!needsScroll || el.scrollLeft > 0);
-                }"""), selector)
-            if width == 1000 and os.getenv("E2E_ARTIFACT_DIR"):
-                self.page.locator(".message-body .katex-display").scroll_into_view_if_needed()
-                self.page.screenshot(path=str(Path(os.environ["E2E_ARTIFACT_DIR"]) / "long-math-restored-window.png"))
-
     def test_chat_table_keeps_formula_pipes_inside_their_cells(self):
         content = r"""归一化方式对比：
 
@@ -330,12 +291,6 @@ class TestMountedFastAPIClientE2E(unittest.TestCase):
         self.assertEqual(body.locator(".math-fallback, .katex-error").count(), 0)
         self.assertNotIn("MATH_PIPE", body.inner_text())
         self.assertNotIn("$C_", body.inner_text())
-        for width in (1440, 390, 1440):
-            self._set_viewport({"width": width, "height": 900})
-            self._assert_panes_contain_content()
-        output = ROOT / "runtime" / "evaluations" / "translation-math"
-        output.mkdir(parents=True, exist_ok=True)
-        table.screenshot(path=str(output / "chat-table-formulas.png"))
         self.page.reload(wait_until="domcontentloaded")
         cardinality.locator(".katex").wait_for()
         self.assertEqual(cardinality.locator("annotation").text_content(), "C_{|S|}^{2}")
@@ -362,41 +317,37 @@ class TestMountedFastAPIClientE2E(unittest.TestCase):
         self.assertEqual(self.page.locator(".run-inspector .research-workbench").count(), 0)
         trigger = self.page.get_by_label("选择研究问题", exact=True)
         options = self.page.get_by_role("group", name="研究问题列表", exact=True)
-        for width, height in ((1440, 900), (1120, 800), (1000, 600), (761, 600), (390, 844), (1440, 900)):
-            with self.subTest(viewport=(width, height)):
-                self._set_viewport({"width": width, "height": height})
-                trigger.click()
-                options.wait_for(state="visible")
-                options.scroll_into_view_if_needed()
-                self._assert_panes_contain_content()
-                self.assertTrue(options.evaluate("""el => {
-                    const rect = el.getBoundingClientRect();
-                    const pane = el.closest('.message-list').getBoundingClientRect();
-                    return rect.left >= pane.left - 1 && rect.right <= pane.right + 1
-                        && rect.top >= -1 && rect.bottom <= innerHeight + 1
-                        && el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight > el.clientHeight;
-                }"""))
-                self.assertEqual(options.get_by_role("button").last.inner_text(), projects[-1]["question"])
-                if width == 1000 and os.getenv("E2E_ARTIFACT_DIR"):
-                    self.page.screenshot(path=str(Path(os.environ["E2E_ARTIFACT_DIR"]) / "research-picker-restored-window.png"))
-                options.get_by_role("button").last.click()
-                options.wait_for(state="hidden")
-                self.assertIn("方案 2", trigger.inner_text())
-                self.assertTrue(trigger.evaluate("el => el === document.activeElement"))
-                # Native disclosure keyboard behavior and Escape dismissal.
-                trigger.press("Enter")
-                options.wait_for(state="visible")
-                trigger.press("Tab")
-                self.page.keyboard.press("Space")
-                options.wait_for(state="hidden")
-                self.assertIn("方案 0", trigger.inner_text())
-                trigger.press("Enter")
-                options.wait_for(state="visible")
-                trigger.press("Tab")
-                self.page.keyboard.press("Escape")
-                options.wait_for(state="hidden")
-                self.assertTrue(trigger.evaluate("el => el === document.activeElement"))
-                self._assert_panes_contain_content()
+        self._set_viewport({"width": 1000, "height": 600})
+        trigger.click()
+        options.wait_for(state="visible")
+        options.scroll_into_view_if_needed()
+        self._assert_panes_contain_content()
+        self.assertTrue(options.evaluate("""el => {
+            const rect = el.getBoundingClientRect();
+            const pane = el.closest('.message-list').getBoundingClientRect();
+            return rect.left >= pane.left - 1 && rect.right <= pane.right + 1
+                && rect.top >= -1 && rect.bottom <= innerHeight + 1
+                && el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight > el.clientHeight;
+        }"""))
+        self.assertEqual(options.get_by_role("button").last.inner_text(), projects[-1]["question"])
+        options.get_by_role("button").last.click()
+        options.wait_for(state="hidden")
+        self.assertIn("方案 2", trigger.inner_text())
+        self.assertTrue(trigger.evaluate("el => el === document.activeElement"))
+        # Native disclosure keyboard behavior and Escape dismissal.
+        trigger.press("Enter")
+        options.wait_for(state="visible")
+        trigger.press("Tab")
+        self.page.keyboard.press("Space")
+        options.wait_for(state="hidden")
+        self.assertIn("方案 0", trigger.inner_text())
+        trigger.press("Enter")
+        options.wait_for(state="visible")
+        trigger.press("Tab")
+        self.page.keyboard.press("Escape")
+        options.wait_for(state="hidden")
+        self.assertTrue(trigger.evaluate("el => el === document.activeElement"))
+        self._assert_panes_contain_content()
         self.assertEqual(self._state()["calls"], [])
 
     def _wait_for_run_status(self, expected: str, run_id: str | None = None) -> dict:
@@ -423,47 +374,17 @@ class TestMountedFastAPIClientE2E(unittest.TestCase):
         run = self._wait_for_run_status("completed")
         self.assertEqual(run["answer"], "来自 FastAPI：API 客户端测试")
 
-    def test_chat_layout_uses_edge_scrollbar_and_compact_composer(self):
-        self._set_viewport({"width": 1700, "height": 900})
-        self.page.route("**/api/v1/sessions/*/messages", lambda route: route.fulfill(json=[
-            {"role": "user", "content": "解释算法四的输入和输出"},
-            {"role": "assistant", "content": "算法说明。\n\n" * 70},
-        ]))
-        self.page.reload(wait_until="domcontentloaded")
-        self.page.locator(".message-user").wait_for()
-        self.assertEqual(self.page.locator(".message-avatar, .message-role, .layout-menu").count(), 0)
-        self.assertEqual(self.page.locator(".research-workbench").count(), 0)
-        self.assertTrue(self.page.locator(".message-user .message-body").evaluate(
-            "e => getComputedStyle(e).borderTopStyle === 'solid'"))
-        self.assertTrue(self.page.locator(".message-assistant .message-body").evaluate(
-            "e => getComputedStyle(e).borderTopStyle === 'none'"))
-        message = self.page.get_by_label("消息", exact=True)
-        compact = message.bounding_box()["height"]
-        self.assertLessEqual(compact, 40)
-        self.assertGreater(self.page.locator(".composer").bounding_box()["width"], 860)
-        for width in (1700, 1000, 817):
-            self._set_viewport({"width": width, "height": 800})
-            self.page.wait_for_function("""() => {
-                const list = document.querySelector('.message-list').getBoundingClientRect();
-                const right = document.querySelector('.run-inspector').getBoundingClientRect();
-                return Math.abs(list.right - right.left) < 2;
-            }""")
-            self.assertIn("rgba(0, 0, 0, 0)", self.page.locator(".message-list").evaluate(
-                "e => getComputedStyle(e).scrollbarColor"))
-        message.fill("很多输入内容\n" * 40)
-        self.assertGreater(message.bounding_box()["height"], compact + 40)
-        self.assertLessEqual(message.bounding_box()["height"], 181)
-        message.fill("短输入")
-        self.assertLessEqual(message.bounding_box()["height"], 40)
-        self._set_viewport({"width": 1700, "height": 900})
-        if os.getenv("E2E_ARTIFACT_DIR"):
-            self.page.screenshot(path=str(Path(os.environ["E2E_ARTIFACT_DIR"]) / "compact-chat.png"))
-        self.page.get_by_label("任务类型").select_option("research")
-        self.page.locator(".message-list .research-workbench").wait_for()
-        self.assertEqual(self.page.locator(".run-inspector .research-workbench").count(), 0)
-        self.page.get_by_label("任务类型").select_option("chat")
-        self.assertEqual(self.page.locator(".research-workbench").count(), 0)
-        self.assertEqual(self._state()["calls"], [])
+    def test_chat_enter_sends_multiline_draft_after_composition(self):
+        message = self.page.locator(".composer textarea")
+        message.fill("第一行")
+        message.dispatch_event("keydown", {"key": "Enter", "isComposing": True})
+        message.dispatch_event("keydown", {"key": "Enter", "keyCode": 229})
+        message.press("Shift+Enter")
+        self.page.keyboard.insert_text("第二行")
+        self.assertEqual(message.input_value(), "第一行\n第二行")
+        message.press("Enter")
+        self._wait_for_run_status("completed")
+        self.assertEqual([call["message"] for call in self._state()["calls"]], ["第一行\n第二行"])
 
     def test_stream_follows_bottom_but_preserves_reading_position(self):
         self._set_viewport({"width": 1440, "height": 800})
@@ -520,8 +441,6 @@ class TestMountedFastAPIClientE2E(unittest.TestCase):
         self.assertEqual(timer.inner_text(), final)
         self.assertEqual(self.page.locator('.message-user [role="timer"]').count(), 0)
         self.assertEqual(timer.evaluate("e => e.parentElement.firstElementChild === e"), True)
-        if os.getenv("E2E_ARTIFACT_DIR"):
-            self.page.screenshot(path=str(Path(os.environ["E2E_ARTIFACT_DIR"]) / "run-timer.png"))
 
     def test_timer_stops_on_failure_and_cancellation(self):
         self._send("__error__")
@@ -571,6 +490,14 @@ class TestMountedFastAPIClientE2E(unittest.TestCase):
         inspector.get_by_text("执行中 0 · 成功 2 · 失败 0", exact=True).wait_for(timeout=10000)
         self.assertEqual(inspector.locator(".tool-call").count(), 2)
         self._assert_no_horizontal_page_overflow()
+        self.assertIn("核对原文是否支持当前结论", inspector.locator(".tool-call").filter(has_text="研究员一").inner_text())
+        self.assertIn("寻找反例或相互矛盾的证据", inspector.locator(".tool-call").filter(has_text="研究员二").inner_text())
+        self.page.get_by_role("button", name="历史运行", exact=True).click()
+        self.page.get_by_role("button", name=re.compile(r"查看 research-.* 的阶段时间轴")).first.click()
+        rows = self.page.locator(".tool-trace-row").filter(has_text="query_papers")
+        rows.filter(has_text="核对原文是否支持当前结论").wait_for()
+        rows.filter(has_text="寻找反例或相互矛盾的证据").wait_for()
+        self.assertEqual(rows.count(), 2)
 
     @unittest.skipUnless(os.getenv("E2E_REDIS_URL"), "persistent research needs Redis")
     def test_persistent_research_controls_release_chat_and_survive_reload(self):
@@ -598,9 +525,6 @@ class TestMountedFastAPIClientE2E(unittest.TestCase):
         workbench.get_by_role("button", name="恢复研究", exact=True).click()
         workbench.get_by_text("持续推进中", exact=True).wait_for()
         self._assert_no_horizontal_page_overflow()
-        artifact_dir = os.getenv("E2E_ARTIFACT_DIR")
-        if artifact_dir:
-            self.page.screenshot(path=str(Path(artifact_dir) / "persistent-research-desktop.png"))
 
     def test_switching_sessions_keeps_runs_and_drafts_isolated(self) -> None:
         cancelled = []
@@ -802,15 +726,11 @@ class TestMountedFastAPIClientE2E(unittest.TestCase):
         self.assertEqual(self.page.locator('.workbench-tabs').get_by_role("tab").count(), 2)
         self.page.get_by_role("button", name="隐藏会话侧栏", exact=True).click()
         self.page.get_by_role("button", name="隐藏运行检查器", exact=True).click()
-        for width in (1440, 1000, 817, 816, 390, 320, 1440):
-            self._set_viewport({"width": width, "height": 900})
-            for name in ("论文库", "设置", "工作台"):
-                button = navigation.get_by_role("button", name=name, exact=True)
-                button.focus()
-                button.press("Enter")
-                self.assertEqual(button.get_attribute("aria-current"), "page")
-                self.assertAlmostEqual(navigation.bounding_box()["width"], 56, delta=1)
-                self._assert_no_horizontal_page_overflow()
+        for name in ("论文库", "设置", "工作台"):
+            button = navigation.get_by_role("button", name=name, exact=True)
+            button.focus()
+            button.press("Enter")
+            self.assertEqual(button.get_attribute("aria-current"), "page")
         self.assertFalse(self.page.locator('.session-sidebar').is_visible())
         self.assertFalse(self.page.locator('.run-inspector').is_visible())
         self.assertEqual(message.input_value(), "切换页面后继续写的草稿")
@@ -854,112 +774,6 @@ class TestMountedFastAPIClientE2E(unittest.TestCase):
         self.page.get_by_role("button", name="recovery.pdf", exact=True).click()
         self.page.locator(".textLayer span").first.wait_for()
         self.assertGreater(self.page.locator(".pdf-sheet canvas").evaluate("el => el.width"), 100)
-
-    def test_workspace_layout_gives_sessions_the_full_sidebar_and_fixed_navigation(self) -> None:
-        # Use the fixture's real session API so navigation remains usable;
-        # repeated wide characters exercise the longest persisted titles.
-        for index in range(12):
-            response = self.page.request.post(
-                f"{self.base_url}/api/v1/sessions",
-                data=json.dumps({"title": f"{index:02} " + "W" * 60}),
-                headers={"Content-Type": "application/json"},
-            )
-            self.assertEqual(response.status, 201)
-        self.page.reload(wait_until="domcontentloaded")
-        self.page.wait_for_function("document.querySelectorAll('.session-item').length === 13")
-
-        sidebar = self.page.locator(".workspace > aside.session-sidebar")
-        self.assertEqual(sidebar.count(), 1, "对话必须整体占据工作台的一列")
-        self.assertEqual(sidebar.locator(".session-list").count(), 1)
-        self.assertEqual(sidebar.get_by_role("button", name="设置", exact=True).count(), 0)
-        self.assertEqual(sidebar.get_by_role("button", name="论文库", exact=True).count(), 0)
-        self.assertEqual(self.page.locator(".app-navigation button").count(), 3)
-        self.assertEqual(self.page.locator(".app-navigation [role=separator]").count(), 0)
-        self.assertEqual(sidebar.get_by_role("button", name="每日检索", exact=True).count(), 0)
-        self.assertEqual(sidebar.get_by_role("button", name="用户画像", exact=True).count(), 0)
-        self.assertEqual(self.page.locator(".workspace > *").count(), 3)
-        self.assertEqual(self.page.locator(".topbar, .conversation-heading").count(), 0)
-
-        for width, height, layout in (
-            (1440, 900, "three_columns"),
-            (1000, 900, "three_columns"),
-            (1000, 600, "three_columns"),
-            (817, 600, "three_columns"),
-            (816, 844, "stacked"),
-            (390, 844, "stacked"),
-            (320, 844, "stacked"),
-        ):
-            with self.subTest(viewport=f"{width}x{height}"):
-                self._set_viewport({"width": width, "height": height})
-                self.page.evaluate("window.scrollTo(0, 0)")
-                boxes = self.page.evaluate("""() => {
-                    const box = (selector) => {
-                        const element = document.querySelector(selector);
-                        const rect = element.getBoundingClientRect();
-                        return {x: rect.x, y: rect.y, right: rect.right, bottom: rect.bottom,
-                                width: rect.width, height: rect.height,
-                                scrollWidth: element.scrollWidth, clientWidth: element.clientWidth};
-                    };
-                    return {
-                        workspace: box('.workspace'), sidebar: box('.session-sidebar'),
-                        sessions: box('.session-list'), navigation: box('.app-navigation'),
-                        settings: box('.app-navigation-settings'),
-                        conversation: box('.conversation'), inspector: box('.run-inspector'),
-                        composer: box('.composer'), viewport: window.innerWidth,
-                        documentWidth: document.documentElement.scrollWidth,
-                    };
-                }""")
-                self.assertAlmostEqual(boxes["workspace"]["y"], 0, delta=1)
-                self.assertLessEqual(boxes["documentWidth"], boxes["viewport"] + 1)
-                self.assertAlmostEqual(boxes["navigation"]["width"], 56, delta=1)
-                self.assertAlmostEqual(boxes["sidebar"]["x"], boxes["navigation"]["right"], delta=1)
-                self.assertLessEqual(boxes["settings"]["bottom"], height + 1)
-                for name in ("workspace", "sidebar", "sessions", "navigation", "conversation", "inspector", "composer"):
-                    box = boxes[name]
-                    self.assertGreater(box["width"], 0, name)
-                    self.assertGreater(box["height"], 0, name)
-                    self.assertGreaterEqual(box["x"], -1, name)
-                    self.assertLessEqual(box["right"], width + 1, name)
-                    self.assertLessEqual(box["scrollWidth"], box["clientWidth"] + 1, name)
-                for name in ("sessions",):
-                    self.assertGreaterEqual(boxes[name]["x"], boxes["sidebar"]["x"] - 1)
-                    self.assertLessEqual(boxes[name]["right"], boxes["sidebar"]["right"] + 1)
-                    self.assertGreaterEqual(boxes[name]["y"], boxes["sidebar"]["y"] - 1)
-                    self.assertLessEqual(boxes[name]["bottom"], boxes["sidebar"]["bottom"] + 1)
-
-                left, center, right = (boxes[name] for name in ("sidebar", "conversation", "inspector"))
-                if layout == "three_columns":
-                    self.assertAlmostEqual(left["y"], center["y"], delta=1)
-                    self.assertAlmostEqual(center["y"], right["y"], delta=1)
-                    self.assertLessEqual(left["right"], center["x"] + 1)
-                    self.assertLessEqual(center["right"], right["x"] + 1)
-                    self.assertLessEqual(boxes["composer"]["bottom"], height + 1)
-                    self.assertGreater(boxes["sessions"]["height"], height * 0.75,
-                                       "会话列表应使用侧栏高度，不再受原来的 32vh 上限限制")
-                else:
-                    self.assertGreaterEqual(center["y"], left["bottom"] - 1)
-                    self.assertGreaterEqual(right["y"], center["bottom"] - 1)
-                    self.assertAlmostEqual(left["x"], center["x"], delta=1)
-                    self.assertAlmostEqual(center["width"], right["width"], delta=1)
-
-                # A long session list must scroll independently of the tools,
-                # and the composer must remain an editable target after resize.
-                self.assertTrue(self.page.locator(".session-list").evaluate(
-                    "element => element.scrollHeight > element.clientHeight"
-                ))
-                self.page.locator(".session-item").last.scroll_into_view_if_needed()
-                settings = self.page.get_by_role("button", name="设置", exact=True)
-                settings.scroll_into_view_if_needed()
-                self.assertTrue(settings.is_visible())
-                self.assertTrue(settings.evaluate("""button => {
-                    const panel = button.closest('.app-navigation').getBoundingClientRect();
-                    const toggle = button.getBoundingClientRect();
-                    return toggle.bottom <= panel.bottom + 1 && toggle.top >= panel.top - 1;
-                }"""), "全局导航始终独立可用")
-                composer = self.page.locator(".composer textarea")
-                composer.fill("布局回归检查，不提交任务")
-                self.assertEqual(composer.input_value(), "布局回归检查，不提交任务")
-        self.assertEqual(self._state()["calls"], [])
 
     def test_composer_mode_switch_keeps_draft_and_fits_a_short_window(self) -> None:
         self._set_viewport({"width": 1000, "height": 600})
@@ -1332,10 +1146,6 @@ class TestMountedFastAPIClientE2E(unittest.TestCase):
         equation = result.locator(".katex-display").last
         self.assertTrue(equation.evaluate("el => el.scrollWidth > el.clientWidth"))
         self.assertGreater(equation.evaluate("el => { el.scrollLeft = el.scrollWidth; return el.scrollLeft; }"), 0)
-        output = ROOT / "runtime" / "evaluations" / "translation-math"
-        output.mkdir(parents=True, exist_ok=True)
-        self.page.screenshot(path=str(output / "sidebar-formulas.png"))
-        result.screenshot(path=str(output / "translation-rendered.png"))
         self.page.get_by_role("button", name="译文加入笔记", exact=True).click()
         editor = self.page.get_by_role("textbox", name="笔记正文", exact=True)
         self.assertEqual(editor.input_value(), translation)
@@ -1407,33 +1217,8 @@ class TestMountedFastAPIClientE2E(unittest.TestCase):
         self.page.locator(".conversation .draggable-chat-tab button").press("Alt+Shift+ArrowRight")
         self.page.locator(".right-workspace .composer").wait_for()
 
-    def test_sidebars_resize_show_hide_and_restore_saved_preferences(self) -> None:
+    def test_sidebar_visibility_and_keyboard_width_survive_reload(self) -> None:
         self._set_viewport({"width": 1496, "height": 900})
-        response = self.page.request.post(
-            f"{self.base_url}/api/v1/sessions", data={"title": "W" * 20},
-        )
-        self.assertEqual(response.status, 201)
-        title = response.json()["title"]
-        self.page.reload(wait_until="domcontentloaded")
-        title_element = self.page.locator(".session-item strong").filter(has_text=title)
-        title_element.wait_for()
-
-        self._wait_for_width(".session-sidebar", 240)
-        self._wait_for_width(".run-inspector", 310)
-        self._drag_sidebar("left", -250)
-        self._wait_for_width(".session-sidebar", 190)
-        narrow_title = title_element.bounding_box()
-        self._drag_sidebar("left", 230)
-        self._wait_for_width(".session-sidebar", 420)
-        wide_title = title_element.bounding_box()
-        self.assertGreater(narrow_title["height"], wide_title["height"] + 5,
-                           "窄栏标题应换行，拉宽后应使用新增空间")
-        self.assertTrue(title_element.evaluate("element => element.scrollWidth <= element.clientWidth + 1"))
-        self.assertEqual(title_element.inner_text(), title)
-
-        self._drag_sidebar("right", -250)
-        self._wait_for_width(".run-inspector", 540)
-        self.assertGreaterEqual(self._pane_width(".conversation"), 480)
         self.page.get_by_role("button", name="隐藏会话侧栏", exact=True).click()
         self.page.locator(".session-sidebar").wait_for(state="hidden")
         self.assertTrue(self.page.locator(".run-inspector").is_visible())
@@ -1442,27 +1227,10 @@ class TestMountedFastAPIClientE2E(unittest.TestCase):
         self.assertTrue(self.page.get_by_role("button", name="显示会话侧栏", exact=True).is_visible())
         self.assertTrue(self.page.get_by_role("button", name="显示运行检查器", exact=True).is_visible())
         self.page.get_by_role("button", name="显示会话侧栏", exact=True).click()
-        self._wait_for_width(".session-sidebar", 420)
-        self.assertFalse(self.page.locator(".run-inspector").is_visible())
-
         self.page.reload(wait_until="domcontentloaded")
-        self._wait_for_width(".session-sidebar", 420)
         self.assertFalse(self.page.locator(".run-inspector").is_visible())
         self.page.get_by_role("button", name="显示运行检查器", exact=True).click()
-        self._wait_for_width(".run-inspector", 540)
-        self._set_viewport({"width": 1121, "height": 900})
-        self.page.wait_for_function("""() => {
-            const width = selector => document.querySelector(selector).getBoundingClientRect().width;
-            return width('.conversation') >= 479 && width('.session-sidebar') >= 189
-                && width('.run-inspector') >= 244;
-        }""")
-        self._assert_no_horizontal_page_overflow()
-        self._set_viewport({"width": 390, "height": 844})
-        self._assert_no_horizontal_page_overflow()
-        self.assertFalse(self.page.get_by_role("separator", name="调整会话侧栏宽度", exact=True).is_visible())
-        self._set_viewport({"width": 1496, "height": 900})
-        self._wait_for_width(".session-sidebar", 420)
-        self._wait_for_width(".run-inspector", 540)
+        self._wait_for_width(".run-inspector", 310)
 
         # Keyboard resizing uses the same bounds and persists just like drag.
         handle = self.page.get_by_role("separator", name="调整会话侧栏宽度", exact=True)

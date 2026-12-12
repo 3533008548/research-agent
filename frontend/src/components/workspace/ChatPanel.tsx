@@ -1,89 +1,39 @@
-import { useLayoutEffect, useRef, type Dispatch, type FormEvent, type SetStateAction } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 
 import { ChatMessage } from "../ChatMessage";
 import { CitationPreview } from "./CitationPreview";
 import { ResearchWorkbench } from "../ResearchWorkbench";
-import { modeLabel, type DisplayMessage, type ResearchMode } from "../../lib/labels";
-import type { ResearchProject, ResearchScope, Run, WorkspaceUpload } from "../../types";
+import { modeLabel, type ResearchMode } from "../../lib/labels";
+import type { ResearchScope } from "../../types";
 import { useChatScroll } from "../../hooks/useChatScroll";
-import { parsePaperLocation, paperCitationDefinitions, paperReferenceLink, type PaperReference, type PaperLocation } from "../../lib/library";
+import { parsePaperLocation, paperCitationDefinitions, paperReferenceLink, type PaperLocation } from "../../lib/library";
+import type { useConversation } from "../../hooks/useConversation";
 
-/**
- * The chat tab: the transcript, the composer and the mode switch.
- *
- * While a run is in flight the composer becomes a steering box instead
- * of a new-message box —
- * the same button sends a supplement rather than starting a second run, and
- * an attachment cannot be added at that point.
- */
 export function ChatPanel({
-  apiKey,
-  onResearchChange,
-  messages,
-  draft,
-  mode,
-  researchScope,
-  currentRun,
-  isLoading,
-  isSending,
-  isCancelling,
-  isUploading,
-  canSteerCurrentRun,
-  activeSessionId,
-  attachment,
-  paperReferences, onLocateReference, onRemoveReference, comparing, onToggleCompare,
-  messageListRef,
-  uploadInputRef,
-  setDraft,
-  setMode,
-  setResearchScope,
-  setAttachment,
-  sendMessage,
-  stopCurrentRun,
-  selectAttachment,
+  apiKey, conversation, isLoading, onLocateReference, onRemoveReference, comparing, onToggleCompare,
 }: {
   apiKey: string;
-  onResearchChange: (project: ResearchProject) => void;
-  messages: DisplayMessage[];
-  draft: string;
-  mode: ResearchMode;
-  researchScope: ResearchScope;
-  currentRun: Run | null;
+  conversation: ReturnType<typeof useConversation>;
   isLoading: boolean;
-  isSending: boolean;
-  isCancelling: boolean;
-  isUploading: boolean;
-  canSteerCurrentRun: boolean;
-  activeSessionId: string | null;
-  attachment: WorkspaceUpload | null;
-  paperReferences: PaperReference[];
   onLocateReference: (location: PaperLocation) => void;
   onRemoveReference: (index: number) => void;
   comparing: boolean;
   onToggleCompare: () => void;
-  messageListRef: React.RefObject<HTMLDivElement | null>;
-  uploadInputRef: React.RefObject<HTMLInputElement | null>;
-  setDraft: Dispatch<SetStateAction<string>>;
-  setMode: Dispatch<SetStateAction<ResearchMode>>;
-  setResearchScope: Dispatch<SetStateAction<ResearchScope>>;
-  setAttachment: Dispatch<SetStateAction<WorkspaceUpload | null>>;
-  sendMessage: (
-    event: FormEvent<HTMLFormElement> | undefined,
-    resumeResearch?: boolean,
-    retryContent?: string,
-    requestedMode?: ResearchMode,
-  ) => Promise<void>;
-  stopCurrentRun: () => void;
-  selectAttachment: (event: React.ChangeEvent<HTMLInputElement>) => void;
 }) {
+  const {
+    messages, draft, mode, researchScope, currentRun, syncResearchProject, isSending, isCancelling,
+    isUploading, canSteerCurrentRun, activeSessionId, attachment, paperReferences, messageListRef,
+    uploadInputRef, setDraft, setMode, setResearchScope, setAttachment, sendMessage, stopCurrentRun, selectAttachment,
+  } = conversation;
   const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const sendButtonRef = useRef<HTMLButtonElement>(null);
   const researchRef = useRef<HTMLDivElement>(null);
   const threadRef = useRef<HTMLDivElement>(null);
   const newestUserId = [...messages].reverse().find(message => message.role === "user")?.id;
   useChatScroll(messageListRef, threadRef, activeSessionId, newestUserId, mode);
   useLayoutEffect(() => {
     const textarea = textareaRef.current;
-    if (!textarea) return;
+    if (!textarea || CSS.supports("field-sizing", "content")) return;
     const resize = () => {
       textarea.style.height = "0px";
       const limit = Math.max(36, Math.min(180, window.innerHeight * 0.22));
@@ -106,7 +56,16 @@ export function ChatPanel({
   const hasInput = Boolean(draft.trim()) || (Boolean(attachment) && !hasReferences);
   const blockedMode = (canSteerCurrentRun && (Boolean(attachment) || hasReferences))
     || (mode === "research" && hasReferences);
-  let citationDefinitions = "";
+  const transcript = useMemo(() => {
+    let citationDefinitions = "";
+    return messages.map(message => {
+      if (message.role === "user") citationDefinitions = paperCitationDefinitions(message.content);
+      const displayed = message.role === "assistant" && message.content && citationDefinitions
+        ? { ...message, content: message.content + "\n\n" + citationDefinitions }
+        : message;
+      return <ChatMessage key={message.id} message={displayed} />;
+    });
+  }, [messages]);
   return (
       <>
         <div className="message-list" ref={messageListRef} aria-live="polite" onClick={event => {
@@ -121,13 +80,7 @@ export function ChatPanel({
           {isLoading ? (
             <p className="empty-state">正在加载会话…</p>
           ) : messages.length ? (
-            messages.map(message => {
-              if (message.role === "user") citationDefinitions = paperCitationDefinitions(message.content);
-              const displayed = message.role === "assistant" && message.content && citationDefinitions
-                ? { ...message, content: message.content + "\n\n" + citationDefinitions }
-                : message;
-              return <ChatMessage key={message.id} message={displayed} />;
-            })
+            transcript
           ) : mode === "chat" ? (
             <div className="empty-state">
               <h2>{activeSessionId ? "从一个研究问题、论文或假设开始。" : "新建一个会话，开始研究。"}</h2>
@@ -137,7 +90,7 @@ export function ChatPanel({
           {mode === "research" && <div ref={researchRef} className="chat-research">
             <ResearchWorkbench apiKey={apiKey}
               currentId={currentRun?.kind === "research" ? currentRun.project_id || undefined : undefined}
-              onChange={onResearchChange} />
+              onChange={syncResearchProject} />
           </div>}
           </div>
         </div>
@@ -177,6 +130,13 @@ export function ChatPanel({
             aria-label="消息"
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
+            onKeyDown={event => {
+              if (event.key !== "Enter" || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+              // Some IMEs report keyCode 229 when Enter confirms a candidate.
+              if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
+              event.preventDefault();
+              if (!event.repeat) sendButtonRef.current?.click();
+            }}
             placeholder={canSteerCurrentRun
               ? "补充当前任务的约束、线索或更正…"
               : mode === "research" ? "输入研究问题，开始多 Agent 研究…" : "提出问题，开始对话…"}
@@ -217,6 +177,7 @@ export function ChatPanel({
                 </button>
               )}
               <button
+                ref={sendButtonRef}
                 className="button button-primary"
                 type="submit"
                 disabled={!hasInput || !activeSessionId || isUploading || (isSending && !canSteerCurrentRun) || blockedMode}

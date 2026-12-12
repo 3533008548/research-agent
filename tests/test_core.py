@@ -4146,17 +4146,19 @@ class TestCancellationPropagation(unittest.TestCase):
                             "id": "search-1", "type": "function",
                             "function": {
                                 "name": "search_papers",
-                                "arguments": '{"query":"TSN"}',
+                                "arguments": '{"query":"TSN","call_purpose":"寻找反例或相互矛盾的证据"}',
                             },
                         }],
                     }}],
                     "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
                 }
 
+        events = []
         with patch("integrations.llm_client.requests.post", return_value=_Response()) as post, \
              patch("agent.graph.execute_tool", return_value="搜索结果 **TSN 证据论文**") as execute:
             app = build_graph(
                 api_key="test-key", checkpoint_db=":memory:", enable_verify=False,
+                event_callback=events.append,
                 allowed_tool_names={"search_papers"}, max_tool_rounds=1,
                 tool_argument_normalizer=lambda _name, args: {
                     **args, "query": "Time-Sensitive Networking scheduling",
@@ -4173,6 +4175,9 @@ class TestCancellationPropagation(unittest.TestCase):
 
         self.assertEqual(post.call_count, 1)
         self.assertEqual(execute.call_count, 1)
+        self.assertNotIn("call_purpose", execute.call_args.args[1])
+        self.assertEqual([event.get("purpose") for event in events if event["type"] in {"tool_started", "tool_finished"}],
+                         ["寻找反例或相互矛盾的证据"] * 2)
         self.assertEqual(
             execute.call_args.args[1]["query"],
             "Time-Sensitive Networking scheduling",

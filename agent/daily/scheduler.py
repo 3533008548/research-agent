@@ -227,24 +227,20 @@ class Scheduler:
         plan: dict | None = None,
         error_text: str | None = None,
     ) -> dict | None:
-        values: dict[str, object] = {"run_id": run_id, "updated_at": datetime.now().isoformat()}
-        sets = ["updated_at=:updated_at"]
-        updates = {
-            "status": status,
-            "source_stats_json": json.dumps(source_stats, ensure_ascii=False) if source_stats is not None else None,
-            "result_json": json.dumps(results, ensure_ascii=False) if results is not None else None,
-            "critique_json": json.dumps(critique, ensure_ascii=False) if critique is not None else None,
-            "plan_json": json.dumps(plan, ensure_ascii=False) if plan is not None else None,
-            "error_text": error_text,
-        }
-        for column, value in updates.items():
+        values: dict[str, object] = {"updated_at": datetime.now().isoformat()}
+        for key, value in (
+            ("source_stats_json", source_stats), ("result_json", results),
+            ("critique_json", critique), ("plan_json", plan),
+        ):
             if value is not None:
-                values[column] = value
-                sets.append(f"{column}=:{column}")
+                values[key] = json.dumps(value, ensure_ascii=False)
+        if status is not None:
+            values["status"] = status
+        if error_text is not None:
+            values["error_text"] = error_text
+        sets = ", ".join(f"{key}=:{key}" for key in values)
         with self._conn:
-            self._conn.execute(
-                f"UPDATE daily_runs SET {', '.join(sets)} WHERE run_id=:run_id", values,
-            )
+            self._conn.execute(f"UPDATE daily_runs SET {sets} WHERE run_id=:run_id", {**values, "run_id": run_id})
         return self.get_daily_run(run_id)
 
     def save_daily_candidates(self, run_id: str, candidates: list[dict]) -> None:
@@ -421,8 +417,7 @@ class Scheduler:
         self._conn.commit()
 
         all_new = []
-        total = len(active)
-        for i, kw in enumerate(active):
+        for kw in active:
             if self.searched_today(kw):
                 continue
             try:
@@ -432,24 +427,15 @@ class Scheduler:
                 self._conn.commit()
 
                 results = self._search(kw)
-                new, existing = self._dedup_against_local(results, paper_store)
+                new, _ = self._dedup_against_local(results, paper_store)
                 all_new.extend(new)
 
                 now = datetime.now().isoformat()
                 self._conn.execute("BEGIN")
-                self._conn.execute(
-                    "INSERT INTO searches (keyword, searched_at, results_json, new_count) VALUES (?, ?, ?, ?)",
-                    (kw, now, json.dumps([r.get("title", "") for r in new], ensure_ascii=False), len(new)),
-                )
-                self._conn.execute("UPDATE keywords SET search_status='done', hit_count=hit_count+?, skip_streak=0 WHERE keyword=?",
-                                   (len(new), kw)) if new else self._conn.execute(
-                    "UPDATE keywords SET search_status='done', skip_streak=skip_streak+1 WHERE keyword=?", (kw,))
+                titles = json.dumps([r.get("title", "") for r in new], ensure_ascii=False)
+                self._record_search(kw, now, titles, len(new))
                 self._conn.commit()
-
-                # 死关键词检测
-                row = self._conn.execute("SELECT skip_streak FROM keywords WHERE keyword=?", (kw,)).fetchone()
-                if row and row["skip_streak"] >= 3:
-                    self._conn.execute("UPDATE keywords SET active=0, search_status='idle' WHERE keyword=?", (kw,))
+                if self._disable_stale_keyword(kw):
                     self._conn.commit()
             except Exception:
                 # 前面的状态更新可能已经提交；用连接 API 回滚不会因“无事务”再抛异常。
@@ -457,19 +443,12 @@ class Scheduler:
                 self._conn.execute("UPDATE keywords SET search_status='idle' WHERE keyword=?", (kw,))
                 self._conn.commit()
 
-        return all_new[:max_new] if len(all_new) > max_new else all_new
+        return all_new[:max_new]
 
     def prepare_daily_keywords(self, *, retry: bool = False) -> list[str]:
         """为多 Agent 编排器返回本次应处理的关键词，并保留原有“每日一次”语义。"""
         if retry:
-            today = date.today().isoformat()
-            with self._conn:
-                self._conn.execute(
-                    "DELETE FROM searches WHERE searched_at LIKE ?", (f"{today}%",)
-                )
-                self._conn.execute(
-                    "UPDATE keywords SET search_status='idle' WHERE active=1"
-                )
+            self._reset_today()
         return [keyword for keyword in self.get_active_keywords() if not self.searched_today(keyword)]
 
     def record_daily_keyword_result(self, keyword: str, results: list[dict]) -> None:
@@ -477,38 +456,40 @@ class Scheduler:
         now = datetime.now().isoformat()
         payload = json.dumps(results, ensure_ascii=False, separators=(",", ":"))
         with self._conn:
+            self._record_search(keyword, now, payload, len(results))
+            self._disable_stale_keyword(keyword)
+
+    def _record_search(self, keyword: str, now: str, payload: str, count: int) -> None:
+        self._conn.execute(
+            "INSERT INTO searches (keyword, searched_at, results_json, new_count) VALUES (?, ?, ?, ?)",
+            (keyword, now, payload, count),
+        )
+        if count:
             self._conn.execute(
-                "INSERT INTO searches (keyword, searched_at, results_json, new_count) VALUES (?, ?, ?, ?)",
-                (keyword, now, payload, len(results)),
+                "UPDATE keywords SET search_status='done', hit_count=hit_count+?, skip_streak=0 WHERE keyword=?",
+                (count, keyword),
             )
-            if results:
-                self._conn.execute(
-                    "UPDATE keywords SET search_status='done', hit_count=hit_count+?, skip_streak=0 WHERE keyword=?",
-                    (len(results), keyword),
-                )
-            else:
-                self._conn.execute(
-                    "UPDATE keywords SET search_status='done', skip_streak=skip_streak+1 WHERE keyword=?",
-                    (keyword,),
-                )
-            row = self._conn.execute(
-                "SELECT skip_streak FROM keywords WHERE keyword=?", (keyword,)
-            ).fetchone()
-            if row and row["skip_streak"] >= 3:
-                self._conn.execute(
-                    "UPDATE keywords SET active=0, search_status='idle' WHERE keyword=?", (keyword,)
-                )
+        else:
+            self._conn.execute(
+                "UPDATE keywords SET search_status='done', skip_streak=skip_streak+1 WHERE keyword=?", (keyword,),
+            )
+
+    def _disable_stale_keyword(self, keyword: str) -> bool:
+        row = self._conn.execute("SELECT skip_streak FROM keywords WHERE keyword=?", (keyword,)).fetchone()
+        if row and row["skip_streak"] >= 3:
+            self._conn.execute("UPDATE keywords SET active=0, search_status='idle' WHERE keyword=?", (keyword,))
+            return True
+        return False
+
+    def _reset_today(self) -> None:
+        today = date.today().isoformat()
+        with self._conn:
+            self._conn.execute("DELETE FROM searches WHERE searched_at LIKE ?", (f"{today}%",))
+            self._conn.execute("UPDATE keywords SET search_status='idle' WHERE active=1")
 
     def retry_today(self, paper_store=None, max_new: int = 5) -> list[dict]:
         """清除今天的检索记录后重新执行，用于用户主动重试。"""
-        today = date.today().isoformat()
-        self._conn.execute(
-            "DELETE FROM searches WHERE searched_at LIKE ?", (f"{today}%",)
-        )
-        self._conn.execute(
-            "UPDATE keywords SET search_status='idle' WHERE active=1"
-        )
-        self._conn.commit()
+        self._reset_today()
         return self.run_today(paper_store=paper_store, max_new=max_new)
 
     def search(self, keyword: str, limit: int = 3) -> list[dict]:

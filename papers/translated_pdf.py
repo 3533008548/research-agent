@@ -3,8 +3,9 @@ from contextlib import ExitStack
 import html
 import json
 import os
+import re
 from papers.translation_layout import (INLINE_TOKEN, SECTION_HEADING, inline_layout, identifier_strokes,
-                                      native_lines, lines_in, ruled_tables, typography)
+                                      native_lines, line_text, lines_in, ruled_tables, typography)
 from papers.translation_flow import Paragraph, extend_page, layout_paragraphs
 import uuid
 
@@ -28,6 +29,36 @@ def _page_translations(db, identifier, page):
                          WHERE s.document_id=? AND s.page=? ORDER BY s.rowid""", (identifier, page)).fetchall()
 
 
+def _visible_drawings(page):
+    """Intersect each painted path with the active nested PDF clipping bounds."""
+    clips = []
+    visible = []
+    for path in page.get_drawings(extended=True):
+        level = path["level"]
+        while clips and clips[-1][0] >= level:
+            clips.pop()
+        if path["type"] == "clip":
+            clip = path["scissor"]
+            clips.append((level, clip & clips[-1][1] if clips else clip))
+        elif path["type"] in {"s", "f", "fs"}:
+            # Include hairlines when intersecting zero-height/width bounds.
+            rect = path["rect"] + (-.2,-.2,.2,.2)
+            if clips:
+                rect &= clips[-1][1]
+            if not rect.is_empty:
+                visible.append({"rect": rect})
+    return visible
+
+
+def _ruled_algorithm_title(source, rect, rules):
+    """A numbered caption enclosed by two column rules has its own line box."""
+    if not re.match(r"^Algorithm\s+\d+\b", source, re.I):
+        return False
+    edges = [r for r in rules if r.x0 <= rect.x0+1 and r.x1 >= rect.x1-1]
+    return (any(0 <= rect.y0-r.y1 <= 4 for r in edges) and
+            any(0 <= r.y0-rect.y1 <= 4 for r in edges))
+
+
 def _place_translations(page, rows):
     if not rows:
         return
@@ -40,8 +71,15 @@ def _place_translations(page, rows):
     lines = native_lines(page)
     _, clips, _ = inline_layout(lines)
     drawings = page.get_drawings()
+    horizontal_rules = [p["rect"] for p in drawings if p["rect"].height < 1 and p["rect"].width > 24]
+    # Publishers put this notice below both columns. Its strip travels with
+    # the foot of the page when the translated columns actually need to grow.
+    footer_top = min((box.y0-2 for line in lines
+                      if "authorized licensed use limited to" in line_text(line).lower()
+                      and (box := fitz.Rect(line["bbox"]) * page.rotation_matrix).y0 > .90*view.height),
+                     default=view.height)
     protected_regions = ruled_tables(lines, drawings)
-    protected_regions.extend(r for r in page.cluster_drawings() if r.width >= 24 and r.height >= 12
+    protected_regions.extend(r for r in page.cluster_drawings(drawings=_visible_drawings(page), clip=view * page.derotation_matrix) if r.width >= 24 and r.height >= 12
                              and r.get_area() < .85*view.get_area())
     strokes = [r for r, _, _ in identifier_strokes(page, drawings)]
     marks = [p["rect"] for p in drawings if p.get("fill") is not None and len(p["items"]) == 1
@@ -78,7 +116,11 @@ def _place_translations(page, rows):
             centered |= any(abs((l["bbox"][0]+l["bbox"][2])/2-center) < size
                             and l["bbox"][2]-l["bbox"][0] > rect.width+size
                             for l in lines)
-        fixed_height = None if row["kind"] in {"heading", "membership"} or centered else _BODY_LINE_HEIGHT_PT
+        displayed = rect * page.rotation_matrix
+        margin = displayed.y1 < .055*view.height or displayed.y0 > .955*view.height
+        caption = _ruled_algorithm_title(row["source"], rect, horizontal_rules)
+        compact = caption or margin or row["kind"] in {"heading", "membership"} or centered
+        fixed_height = None if compact else _BODY_LINE_HEIGHT_PT
         leading = "1.08" if fixed_height is None else f"{fixed_height}pt"
         css = (f"*{{margin:0;padding:0}} body{{margin:0;font-family:serif;font-size:{size}pt;line-height:{leading}}}"
                f"div{{text-align:{'center' if centered else 'left'};text-indent:{0 if centered else indent}pt;"
@@ -94,7 +136,6 @@ def _place_translations(page, rows):
             formulas.append((pix.tobytes("png"), area, ascent))
             return f'<img style="width:{area.width / size}em;height:0.5em" src="{_SPACER}">'
         markup = INLINE_TOKEN.sub(reserve_formula, markup)
-        displayed = rect * page.rotation_matrix
         if "-item" in key and native and row["kind"] == "text":
             first = fitz.Rect(native[0]["bbox"])
             mark = next((r for r in marks if 0 <= first.x0-r.x1 < 1.8*size
@@ -104,10 +145,21 @@ def _place_translations(page, rows):
                 relative = clip * fitz.Matrix(1,0,0,1,-displayed.x0,-displayed.y0)
                 bullets[key] = (relative,page.get_pixmap(clip=clip,matrix=fitz.Matrix(3,3)))
                 strokes.append(mark)
-        anchored = (row["kind"] == "membership" or displayed.y1 < .055*view.height
-                    or displayed.y0 > .955*view.height)
-        plans.append(Paragraph(key, displayed, fitz.Story(markup, user_css=css), formulas,
-                               fixed_height or 1.08*size, anchored))
+        anchored = row["kind"] == "membership" or margin
+        paragraph = Paragraph(key, displayed, fitz.Story(markup, user_css=css), formulas,
+                              fixed_height or 1.08*size, anchored)
+        if caption:
+            # Keep the caption attached to its algorithm. Retain the native
+            # label if a longer translation cannot safely occupy this slot.
+            height = paragraph.measure()
+            center = (rect.y0+rect.y1)/2
+            hits_rule = any(r.x0 < rect.x1 and r.x1 > rect.x0 and abs(r.y0-center) <= height/2+.3
+                            for r in horizontal_rules)
+            if page.rotation or hits_rule:
+                anchors.append((key, displayed))
+                continue
+            paragraph.anchored = True
+        plans.append(paragraph)
     if plans:
         orcids = [link for link in page.get_links() if
                   link.get("uri","").lower().startswith(("https://orcid.org/", "http://orcid.org/"))]
@@ -144,9 +196,12 @@ def _place_translations(page, rows):
     # Only text and artwork still visible after replacement are barriers.
     remaining = protected_regions + [fitz.Rect(l["bbox"]) for l in native_lines(page)]
     remaining.extend(fitz.Rect(i["bbox"]) for i in page.get_image_info())
-    remaining.extend(p["rect"]+(-.2,-.2,.2,.2) for p in page.get_drawings()
+    remaining.extend(p["rect"] for p in _visible_drawings(page)
                      if p["rect"].get_area() < .85*view.get_area())
     obstacles = [r * page.rotation_matrix for r in remaining]
+    if footer_top < view.height:
+        # Reserve the footer across the whole page, including narrower notices.
+        obstacles.append(fitz.Rect(0, footer_top, view.width, view.height))
     ordered = layout_paragraphs(plans, obstacles, view)
     fragments = []
     continued = []
@@ -160,17 +215,22 @@ def _place_translations(page, rows):
                 fragments.append((p.key, target, doc))
             if more:
                 height = p.measure()
-                top = max([view.height+12]+[r.y1+3 for r in continued
+                top = max([footer_top+12]+[r.y1+3 for _, r, _ in continued
                           if r.x0 < p.source.x1 and r.x1 > p.source.x0])
                 target = fitz.Rect(p.source.x0,top,p.source.x1,top+height)
                 doc, more = p.fragment(height)
                 stack.enter_context(doc)
                 if more:
                     raise ValueError("Incomplete translation paragraph")
-                fragments.append((p.key, target, doc))
-                continued.append(target)
+                continued.append((p.key, target, doc))
         if continued:
-            extend_page(page,max(r.y1 for r in continued)+12-view.height)
+            extra = max(r.y1 for _, r, _ in continued)+12-footer_top
+            extend_page(page, extra, footer_top)
+            # Source hit regions and fixed footer translations follow the strip.
+            anchors = [(key, r+(0,extra,0,extra) if r.y0 >= footer_top else r) for key,r in anchors]
+            fragments = [(key, r+(0,extra,0,extra) if r.y0 >= footer_top else r, doc)
+                         for key,r,doc in fragments]
+            fragments.extend(continued)
         rotation, unrotate = page.rotation, page.derotation_matrix
         # MuPDF's rotated page transformation omits the crop origin. Draw on
         # unrotated coordinates, then restore the displayed page orientation.

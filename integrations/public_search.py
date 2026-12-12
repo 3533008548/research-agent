@@ -196,7 +196,7 @@ def _fetch_openalex_records(
         record_id = str(paper.get("id") or "")
         records.append({
             "title": paper.get("title") or "N/A",
-            "abstract": _openalex_abstract(paper.get("abstract_inverted_index")) or "无摘要",
+            "abstract": openalex_abstract(paper.get("abstract_inverted_index")) or "无摘要",
             "authors": [
                 item.get("author", {}).get("display_name", "")
                 for item in paper.get("authorships", [])[:5]
@@ -432,7 +432,7 @@ def _xml_text(entry, path: str) -> str:
     return " ".join((node.text or "").split()) if node is not None else ""
 
 
-def _openalex_abstract(inverted_index: dict | None) -> str:
+def openalex_abstract(inverted_index: dict | None) -> str:
     if not isinstance(inverted_index, dict):
         return ""
     words = [

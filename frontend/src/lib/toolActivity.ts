@@ -11,6 +11,7 @@ export function collectToolCalls(events: RunEvent[], runStatus: string, jobs?: R
       ? calls.find(call => call.call_id === event.call_id)
       : [...calls].reverse().find(call => !call.call_id && call.tool === event.tool && call.agent === event.agent && call.status === "running");
     if (previous) {
+      previous.purpose ??= event.purpose;
       // Reconnects may replay a start after we have received its terminal record.
       if (event.status === "running" && previous.status !== "running") continue;
       Object.assign(previous, event);

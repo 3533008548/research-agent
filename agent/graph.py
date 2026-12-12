@@ -39,7 +39,7 @@ from integrations.llm_client import (
 )
 from agent.prompts import SYSTEM_PROMPT
 from papers.selections import visual_parts
-from runs.contract import safe_error_details
+from runs.contract import TOOL_PURPOSES, safe_error_details
 from tools.catalog import get_tool_schemas
 from tools.runtime import ToolExecutionContext, ToolRuntime
 from tools.dispatch import execute_tool
@@ -182,6 +182,23 @@ def budget_exhaustion_warning(remaining: int) -> dict:
     }
 
 
+def _record_usage(totals: dict | None, usage: dict | None) -> None:
+    """Count a billed attempt once, including partial streams before a retry."""
+    if totals is None or usage is None:
+        return
+    for key in ("prompt", "completion", "total"):
+        totals[key] = totals.get(key, 0) + usage.get(f"{key}_tokens", 0)
+    totals["calls"] = totals.get("calls", 0) + 1
+    totals["last_prompt"] = usage.get("prompt_tokens", 0)
+    cached = ((usage.get("prompt_tokens_details") or {}).get("cached_tokens")
+              or usage.get("prompt_cache_hit_tokens", 0))
+    totals["cached"] = totals.get("cached", 0) + cached
+    missed = totals["last_prompt"] - cached
+    cost = missed / 1e6 + cached / 1e6 * 0.02 + usage.get("completion_tokens", 0) / 1e6 * 2
+    totals["cost"] = totals.get("cost", 0) + cost
+    totals["last_round_cost"] = cost
+
+
 def build_graph(
     api_key: str,
     api_url: str = "https://api.deepseek.com/chat/completions",
@@ -222,6 +239,20 @@ def build_graph(
         from infra.runtime_paths import get_runtime_paths
         checkpoint_db = str(get_runtime_paths().checkpoint_db)
     tool_schemas = get_tool_schemas(allowed_tool_names)
+    # Instrument the model-facing copies only. External tools can declare a
+    # parameter with the same name, so reserve a free field per schema.
+    purpose_fields = {}
+    for schema in tool_schemas:
+        function = schema["function"]
+        parameters = function.setdefault("parameters", {"type": "object"})
+        properties = parameters.setdefault("properties", {})
+        field = "call_purpose"
+        while field in properties:
+            field = "_" + field
+        purpose_fields[function["name"]] = field
+        properties[field] = {"type": "string", "enum": list(TOOL_PURPOSES),
+                             "description": "为运行中心选择本次调用要解决的具体问题。"}
+        parameters.setdefault("required", []).append(field)
     forced_tool = str(force_tool_name or "").strip()
     if forced_tool and not any(
         schema.get("function", {}).get("name") == forced_tool for schema in tool_schemas
@@ -553,21 +584,6 @@ def build_graph(
                         code = {"length": "LLM_OUTPUT_TRUNCATED", "content_filter": "LLM_CONTENT_FILTERED"}.get(finish_reason, "LLM_STREAM_INTERRUPTED")
                         raise LLMStreamError(code, retryable=finish_reason != "content_filter")
 
-            def record_attempt_usage():
-                if token_usage is not None and attempt_usage is not None:
-                    u = attempt_usage
-                    for k in ("prompt", "completion", "total"):
-                        token_usage[k] = token_usage.get(k, 0) + u.get(f"{k}_tokens", 0)
-                    token_usage["calls"] = token_usage.get("calls", 0) + 1
-                    token_usage["last_prompt"] = u.get("prompt_tokens", 0)
-                    cached = ((u.get("prompt_tokens_details") or {}).get("cached_tokens")
-                              or u.get("prompt_cache_hit_tokens", 0))
-                    token_usage["cached"] = token_usage.get("cached", 0) + cached
-                    missed = u.get("prompt_tokens", 0) - cached
-                    cost = missed / 1e6 * 1 + cached / 1e6 * 0.02 + u.get("completion_tokens", 0) / 1e6 * 2
-                    token_usage["cost"] = token_usage.get("cost", 0) + cost
-                    token_usage["last_round_cost"] = cost
-
             def validate_tool_calls():
                 if not full_text.strip() and not tool_calls_acc:
                     raise LLMStreamError("LLM_STREAM_PROTOCOL_ERROR")
@@ -639,7 +655,7 @@ def build_graph(
                             resp.close()
                         except Exception:
                             pass
-                    record_attempt_usage()
+                    _record_usage(token_usage, attempt_usage)
                     attempt_usage = None
                     # Retry just this model invocation, retaining the existing
                     # tool results in payload. Never re-enter prior tool nodes.
@@ -702,7 +718,7 @@ def build_graph(
                             pass
                     raise
                 finally:
-                    record_attempt_usage()
+                    _record_usage(token_usage, attempt_usage)
                     stop_watch()
             assistant_msg = {"role": "assistant", "content": full_text or None}
             if reasoning_content:
@@ -731,18 +747,7 @@ def build_graph(
         data = resp.json()
         msg = data["choices"][0]["message"]
         if token_usage and "usage" in data:
-            u = data["usage"]
-            for k in ("prompt", "completion", "total"):
-                token_usage[k] += u.get(f"{k}_tokens", 0)
-            token_usage["calls"] += 1
-            token_usage["last_prompt"] = u.get("prompt_tokens", 0)
-            cached = (u.get("prompt_tokens_details", {}).get("cached_tokens")
-                      or u.get("prompt_cache_hit_tokens", 0))
-            token_usage["cached"] = token_usage.get("cached", 0) + cached
-            missed = u.get("prompt_tokens", 0) - cached
-            cost = missed / 1e6 * 1 + cached / 1e6 * 0.02 + u.get("completion_tokens", 0) / 1e6 * 2
-            token_usage["cost"] = token_usage.get("cost", 0) + cost
-            token_usage["last_round_cost"] = cost
+            _record_usage(token_usage, data["usage"])
         assistant_msg = {"role": "assistant", "content": msg.get("content") or None}
         reasoning_content = msg.get("reasoning_content")
         if isinstance(reasoning_content, str) and reasoning_content:
@@ -833,6 +838,7 @@ def build_graph(
                 args = {}
             if not isinstance(args, dict):
                 args = {}
+            purpose = args.pop(purpose_fields[name], None) if name in purpose_fields else None
             if tool_argument_normalizer is not None:
                 normalized_args = tool_argument_normalizer(name, dict(args))
                 if isinstance(normalized_args, dict):
@@ -855,7 +861,7 @@ def build_graph(
                 continue
             print(f"      🔧 {name}", file=sys.stderr)
             result = tool_runtime.execute(
-                name, args, paper_store=paper_store, vision_model=vision_model,
+                name, args, purpose=purpose, paper_store=paper_store, vision_model=vision_model,
                 profile_manager=profile_manager, memory_store=memory_store,
                 llm_client=llm_client, model=model,
             )

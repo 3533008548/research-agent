@@ -109,8 +109,37 @@ def layout_paragraphs(plans, obstacles, view):
     return ordered
 
 
-def extend_page(page, extra):
+def extend_page(page, extra, footer_top=None):
     """Grow in displayed reading direction, keeping the old crop and annotations aligned."""
+    if footer_top is not None and footer_top < page.rect.height:
+        view = page.rect
+        rotation = page.rotation
+        footer = fitz.Rect(0,footer_top,view.width,view.height)
+        native = footer * page.derotation_matrix
+        body = fitz.Rect(0,0,view.width,footer_top) * page.derotation_matrix
+        links = [link for link in page.get_links() if footer.contains(link["from"])]
+        with fitz.open() as snapshot:
+            snapshot.insert_pdf(page.parent, from_page=page.number, to_page=page.number, links=False, annots=False)
+            snapshot[0].set_rotation(0)
+            # Embed the two clips as PDF forms. Text stays selectable and the
+            # original clipping paths, fonts and vector artwork stay intact.
+            blank = page.parent.get_new_xref()
+            page.parent.update_object(blank, "<<>>")
+            page.parent.update_stream(blank, b"")
+            page.set_contents(blank)
+            extend_page(page, extra)
+            unrotate = page.derotation_matrix
+            body_target = fitz.Rect(0,0,view.width,footer_top) * unrotate
+            footer_target = (footer+(0,extra,0,extra)) * unrotate
+            page.set_rotation(0)
+            try:
+                page.show_pdf_page(body_target, snapshot, 0, clip=body)
+                page.show_pdf_page(footer_target, snapshot, 0, clip=native)
+                for link in links:
+                    page.update_link({**link, "from": (link["from"]+(0,extra,0,extra)) * unrotate})
+            finally:
+                page.set_rotation(rotation)
+        return
     media, crop = page.mediabox, page.cropbox
     original = fitz.Rect(crop.x0,media.y1-crop.y1,crop.x1,media.y1-crop.y0)
     box = fitz.Rect(original)

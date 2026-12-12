@@ -37,6 +37,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "test.yml"
 EXCLUDED_FROM_OFFLINE = {
     # Needs Chromium plus a mounted FastAPI server; it has its own CI job.
     "test_mounted_api_e2e",
+    "test_chat_recovery",
 }
 
 

@@ -302,7 +302,7 @@ def _split_public_search(content: str, researcher: str) -> list[dict[str, Any]]:
         re.MULTILINE | re.DOTALL,
     )
     cards = []
-    quality = _public_quality(content)
+    quality = public_search_quality(content)
     for match in pattern.finditer(content):
         title = _normalise_text(match.group("title"))[:240]
         body = _normalise_text(match.group("body"))[:900]
@@ -372,7 +372,7 @@ def _local_anchor(title: str, parts: list[str]) -> dict[str, Any]:
     return anchor
 
 
-def _public_quality(content: str) -> dict[str, Any] | None:
+def public_search_quality(content: str) -> dict[str, Any] | None:
     match = re.search(
         r"检索质量：保留 (\d+)/(\d+) 条 \| 相关性评分: ([0-9.]+)-([0-9.]+) \| "
         r"已拒绝 (\d+) 条（([^）]*)）",

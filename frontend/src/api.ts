@@ -9,7 +9,6 @@ import {
   type DailyPaperStatus,
   type DailyRunKind,
   type Message,
-  type Paper,
   type Run,
   type RunEvent,
   type RunKind,
@@ -39,9 +38,11 @@ export function getResearchReport(apiKey: string, id: string, reportId: string):
 }
 
 export function controlResearchProject(apiKey: string, id: string, action: string, message = ""): Promise<ResearchProject> {
-  return request(`/research-projects/${encodeURIComponent(id)}/controls`, apiKey, {
-    method: "POST", body: JSON.stringify({ action, message, event_id: crypto.randomUUID() }),
-  });
+  return request(`/research-projects/${encodeURIComponent(id)}/controls`, apiKey, jsonBody({ action, message, event_id: crypto.randomUUID() }));
+}
+
+function jsonBody(value: unknown, method: "POST" | "PUT" = "POST"): RequestInit {
+  return { method, body: JSON.stringify(value) };
 }
 
 function headers(apiKey: string, includeJson = false): Headers {
@@ -85,10 +86,7 @@ export function listSessions(apiKey: string): Promise<Session[]> {
 }
 
 export function createSession(apiKey: string, title?: string): Promise<Session> {
-  return request("/sessions", apiKey, {
-    method: "POST",
-    body: JSON.stringify({ title: title?.trim() || undefined }),
-  });
+  return request("/sessions", apiKey, jsonBody({ title: title?.trim() || undefined }));
 }
 
 export function deleteSession(apiKey: string, sessionId: string): Promise<void> {
@@ -126,19 +124,12 @@ export async function uploadWorkspaceFile(apiKey: string, file: File): Promise<W
   return response.json() as Promise<WorkspaceUpload>;
 }
 
-export function listPapers(apiKey: string): Promise<Paper[]> {
-  return request("/workspace/papers", apiKey);
-}
-
 export function listDailyKeywords(apiKey: string): Promise<DailyKeyword[]> {
   return request("/workspace/daily-keywords", apiKey);
 }
 
 export function createDailyKeyword(apiKey: string, keyword: string): Promise<DailyKeyword> {
-  return request("/workspace/daily-keywords", apiKey, {
-    method: "POST",
-    body: JSON.stringify({ keyword }),
-  });
+  return request("/workspace/daily-keywords", apiKey, jsonBody({ keyword }));
 }
 
 export function deleteDailyKeyword(apiKey: string, keyword: string): Promise<void> {
@@ -155,10 +146,7 @@ export function updateDailyPaperStatus(
   title: string,
   status: Exclude<DailyPaperStatus, "new">,
 ): Promise<void> {
-  return request("/workspace/daily-papers/status", apiKey, {
-    method: "PUT",
-    body: JSON.stringify({ keyword, title, status }),
-  });
+  return request("/workspace/daily-papers/status", apiKey, jsonBody({ keyword, title, status }, "PUT"));
 }
 
 export function listDailyRuns(apiKey: string): Promise<Run[]> {
@@ -179,10 +167,7 @@ export function createBadcase(
   category: BadcaseCategory,
   note = "",
 ): Promise<BadcaseCandidate> {
-  return request(`/runs/${encodeURIComponent(runId)}/badcases`, apiKey, {
-    method: "POST",
-    body: JSON.stringify({ category, note: note.trim() || undefined }),
-  });
+  return request(`/runs/${encodeURIComponent(runId)}/badcases`, apiKey, jsonBody({ category, note: note.trim() || undefined }));
 }
 
 export function getWorkspaceSettings(apiKey: string): Promise<WorkspaceSettings> {
@@ -193,14 +178,18 @@ export function updateWorkspaceSettings(
   apiKey: string,
   settings: Omit<WorkspaceSettings, "restart_required">,
 ): Promise<WorkspaceSettings> {
-  return request("/workspace/settings", apiKey, {
-    method: "PUT",
-    body: JSON.stringify(settings),
-  });
+  return request("/workspace/settings", apiKey, jsonBody(settings, "PUT"));
 }
 
 export function getRun(apiKey: string, runId: string): Promise<Run> {
   return request(`/runs/${encodeURIComponent(runId)}`, apiKey);
+}
+
+export function initialRun({ run_id, kind, session_id, project_id, status }: RunStart): Run {
+  return {
+    run_id, kind, session_id, project_id, status, model: "", answer: "", duration_ms: null,
+    metrics: {}, error_type: "", created_at: "", updated_at: "", completed_at: null, events: [], steers: [],
+  };
 }
 
 export function createRun(
@@ -213,19 +202,16 @@ export function createRun(
   resume = false,
   paperReferences: PaperReference[] = [],
 ): Promise<RunStart> {
-  return request("/runs", apiKey, {
-    method: "POST",
-    body: JSON.stringify(
-      kind === "chat"
-        ? { kind, session_id: sessionId, message: content || undefined, upload_id: uploadId,
-            paper_selections: paperReferences.length ? paperReferences.map(({document_id,page,kind,bounds,quote}) =>
-              ({document_id,page,kind,bounds,quote})) : undefined }
-        : {
-          kind, session_id: sessionId, query: content || undefined,
-          scope: researchScope, resume: resume || undefined,
-        },
-    ),
-  });
+  if (kind === "research") {
+    return request("/runs", apiKey, jsonBody({
+      kind, session_id: sessionId, query: content || undefined, scope: researchScope, resume: resume || undefined,
+    }));
+  }
+  return request("/runs", apiKey, jsonBody({
+    kind, session_id: sessionId, message: content || undefined, upload_id: uploadId,
+    paper_selections: paperReferences.length ? paperReferences.map(({ document_id, page, kind, bounds, quote }) =>
+      ({ document_id, page, kind, bounds, quote })) : undefined,
+  }));
 }
 
 export function createDailyRun(
@@ -233,14 +219,10 @@ export function createDailyRun(
   dailyKind: DailyRunKind,
   keyword?: string,
 ): Promise<RunStart> {
-  return request("/runs", apiKey, {
-    method: "POST",
-    body: JSON.stringify({
-      kind: "daily",
-      daily_kind: dailyKind,
-      keyword: dailyKind === "search" ? keyword?.trim() || undefined : undefined,
-    }),
-  });
+  return request("/runs", apiKey, jsonBody({
+    kind: "daily", daily_kind: dailyKind,
+    keyword: dailyKind === "search" ? keyword?.trim() || undefined : undefined,
+  }));
 }
 
 export function cancelRun(apiKey: string, runId: string): Promise<{ run_id: string; status: string }> {
@@ -248,10 +230,7 @@ export function cancelRun(apiKey: string, runId: string): Promise<{ run_id: stri
 }
 
 export function createRunSteer(apiKey: string, runId: string, message: string): Promise<RunSteer> {
-  return request(`/runs/${encodeURIComponent(runId)}/steers`, apiKey, {
-    method: "POST",
-    body: JSON.stringify({ message: message.trim() }),
-  });
+  return request(`/runs/${encodeURIComponent(runId)}/steers`, apiKey, jsonBody({ message: message.trim() }));
 }
 
 function parseFrame(frame: string): RunEvent | null {

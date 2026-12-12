@@ -38,14 +38,14 @@ it("shows the inspector by default and preserves explicit visibility choices", (
 });
 
 it("keeps breakpoint boundaries consistent for pointer resizing", () => {
-  assert.equal(workspaceLayoutMode(760), "stacked");
-  assert.equal(workspaceLayoutMode(761), "compact");
+  assert.equal(workspaceLayoutMode(819), "stacked");
+  assert.equal(workspaceLayoutMode(820), "compact");
   assert.equal(workspaceLayoutMode(1120), "compact");
   assert.equal(workspaceLayoutMode(1121), "desktop");
 });
 
 it("keeps the center usable for every visibility combination and requested width", () => {
-  for (const workspaceWidth of [761, 800, 914, 915, 1000, 1120, 1121, 1280, 1440, 1700]) {
+  for (const workspaceWidth of [820, 821, 979, 980, 1000, 1120, 1121, 1280, 1440, 1700]) {
     for (const leftVisible of [false, true]) {
       for (const rightVisible of [false, true]) {
         for (const [leftWidth, rightWidth] of [[190, 245], [240, 310], [420, 480], [420, 800]]) {
@@ -53,9 +53,9 @@ it("keeps the center usable for every visibility combination and requested width
             workspaceWidth, viewportWidth: workspaceWidth,
             preferences: { ...defaultLayoutPreferences(), leftWidth, rightWidth }, leftVisible, rightVisible,
           });
-          assert.ok(resolved.centerWidth >= (workspaceWidth >= 915 ? 480 : 320));
+          assert.ok(resolved.centerWidth >= (workspaceWidth >= 980 ? 480 : 320));
           if (leftVisible) assert.ok(resolved.leftWidth >= 190);
-          if (rightVisible) assert.ok(resolved.rightWidth >= 245);
+          if (rightVisible) assert.ok(resolved.rightWidth >= 310);
           assert.equal(resolved.leftWidth + resolved.centerWidth + resolved.rightWidth, workspaceWidth);
           assert.ok(resolved.leftWidth <= 420 && resolved.rightWidth <= 1600);
           assert.ok(resolved.leftWidth >= resolved.leftBounds.min && resolved.leftWidth <= resolved.leftBounds.max);
@@ -85,10 +85,10 @@ it("fits the actual workspace and restores requested widths after compression", 
 
 it("keeps the inspector in its column until mobile layout without changing preferences", () => {
   const preferences = { ...defaultLayoutPreferences(), leftWidth: 420, rightWidth: 480 };
-  const compact = resolveWorkspaceWidths({ workspaceWidth: 800, viewportWidth: 800, preferences, leftVisible: true, rightVisible: true });
-  assert.equal(compact.rightWidth, 245);
+  const compact = resolveWorkspaceWidths({ workspaceWidth: 820, viewportWidth: 820, preferences, leftVisible: true, rightVisible: true });
+  assert.equal(compact.rightWidth, 310);
   assert.equal(compact.leftWidth, 190);
-  assert.equal(compact.centerWidth, 365);
+  assert.equal(compact.centerWidth, 320);
   const stacked = resolveWorkspaceWidths({ workspaceWidth: 390, viewportWidth: 390, preferences, leftVisible: true, rightVisible: true });
   assert.equal(stacked.leftWidth, 0);
   assert.equal(stacked.rightWidth, 0);
@@ -114,9 +114,9 @@ it("allows a wide chat rail while preserving the left rail and reading area", ()
   });
   assert.equal(resolve(1700).rightWidth, 800);
   assert.equal(resolve(1440).rightWidth, 720);
-  assert.equal(resolve(1000).rightWidth, 280);
+  assert.equal(resolve(1000).rightWidth, 310);
   for (const width of [1000, 1440, 1700]) {
-    assert.equal(resolve(width).leftWidth, 240);
+    assert.equal(resolve(width).leftWidth, width === 1000 ? 210 : 240);
     assert.ok(resolve(width).centerWidth >= 480);
   }
   assert.equal(parseLayoutPreferences(JSON.stringify(preferences)).rightWidth, 800);

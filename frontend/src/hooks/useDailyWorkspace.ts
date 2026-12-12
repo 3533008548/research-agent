@@ -8,6 +8,7 @@ import {
   getDailyDigest,
   getDailyRunDetail,
   getRun,
+  initialRun,
   listDailyKeywords,
   listDailyRuns,
   streamRun,
@@ -25,15 +26,6 @@ import type {
   RunEvent,
 } from "../types";
 
-/**
- * The daily-discovery workspace: today's digest, the keyword list and the
- * actions that start or repair a daily run.
- *
- * Extracted from `App.tsx` without behaviour change.  The hook owns the daily
- * state so the component does not have to carry seven pieces of state and
- * seven handlers; the workbench tab list is passed in because a daily run
- * opens as a tab.
- */
 export function useDailyWorkspace({
   apiKey,
   setNotice,
@@ -136,14 +128,6 @@ export function useDailyWorkspace({
     }
   }
 
-  async function openDailyCenter() {
-    setWorkbenchTabs((current) => current.some((tab) => tab.id === "daily")
-      ? current
-      : [...current, { id: "daily", kind: "daily", title: "每日检索" }]);
-    setActiveWorkbenchTabId("daily");
-    await loadDailyCenter();
-  }
-
   async function updateDailyPaper(paper: DailyPaper, status: Exclude<DailyPaper["status"], "new">) {
     try {
       await updateDailyPaperStatus(apiKey, paper.keyword, paper.title, status);
@@ -175,23 +159,7 @@ export function useDailyWorkspace({
     setRunEvents([]);
     try {
       const started = await createDailyRun(apiKey, kind, keyword || undefined);
-      setCurrentRun({
-        run_id: started.run_id,
-        kind: started.kind,
-        session_id: null,
-        project_id: started.project_id,
-        status: started.status,
-        model: "",
-        answer: "",
-        duration_ms: null,
-        metrics: {},
-        error_type: "",
-        created_at: "",
-        updated_at: "",
-        completed_at: null,
-        events: [],
-        steers: [],
-      });
+      setCurrentRun(initialRun({ ...started, session_id: null }));
       const controller = new AbortController();
       await streamRun(apiKey, started.stream_url, (runEvent) => {
         setRunEvents((current) => appendRunEvent(current, runEvent));
@@ -231,34 +199,11 @@ export function useDailyWorkspace({
     setDailyRuns(nextDailyRuns);
   }
 
-  /** Accept a fresh daily-run list from elsewhere (the run centre loads both). */
-  function replaceDailyRuns(runs: Run[]) {
-    setDailyRuns(runs);
-  }
-
   return {
-    dailyCurrentRun: currentRun,
-    dailyRunEvents: runEvents,
-    dailySending: isSending,
-    dailyCancelling: isCancelling,
-    stopDailyRun,
-    dailyDigest,
-    loadKeywords,
-    replaceDailyRuns,
-    dailyRuns,
-    dailyLoading,
-    dailyAction,
-    dailySearchDraft,
-    keywords,
-    keywordDraft,
-    setKeywordDraft,
-    setDailySearchDraft,
-    selectDailyRun,
-    addDailyKeyword,
-    removeDailyKeyword,
-    loadDailyCenter,
-    openDailyCenter,
-    updateDailyPaper,
-    startDailyAction,
+    dailyCurrentRun: currentRun, dailyRunEvents: runEvents, dailySending: isSending,
+    dailyCancelling: isCancelling, stopDailyRun, loadKeywords, replaceDailyRuns: setDailyRuns,
+    dailyDigest, dailyRuns, dailyLoading, dailyAction, dailySearchDraft, keywords, keywordDraft,
+    setKeywordDraft, setDailySearchDraft, selectDailyRun, addDailyKeyword, removeDailyKeyword,
+    loadDailyCenter, updateDailyPaper, startDailyAction,
   };
 }

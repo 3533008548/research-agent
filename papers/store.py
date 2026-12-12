@@ -34,63 +34,40 @@ except ImportError:
     chromadb = None
     embedding_functions = None
 
-# The embedding backend is injected rather than hard-coded, so switching models
-# is a configuration change.  See embeddings.py for the contract.
-from papers.embeddings import DEFAULT_EMBEDDING_MODEL, Embedder, build_embedder
 from infra.logger import get_logger
-from papers.lexical import build_index as build_lexical_index
-from papers.lexical import iter_documents as lexical_documents
-from papers.lexical import query_terms as lexical_query_terms
-from papers.lexical import scan_score as scan_lexical
-from papers.lexical import score_index as score_lexical_index
-from papers.lexical import tokenize as lexical_tokenize
-from papers.hybrid import RELATION_EXPANSION_MAX_PAPERS as HYBRID_RELATION_MAX_PAPERS
-from papers.hybrid import RELATION_EXPANSION_RRF_FACTOR as HYBRID_RELATION_RRF_FACTOR
-from papers.hybrid import RELATION_EXPANSION_SEED_LIMIT as HYBRID_RELATION_SEED_LIMIT
-from papers.hybrid import RRF_K as HYBRID_RRF_K
-from papers.hybrid import SEMANTIC_CANDIDATE_FACTOR as HYBRID_SEMANTIC_CANDIDATE_FACTOR
-from papers.hybrid import SECTION_PRIORITY_BONUS as HYBRID_SECTION_PRIORITY_BONUS
-from papers.hybrid import SECTION_PRIORITY_TERMS as HYBRID_SECTION_PRIORITY_TERMS
-from papers.hybrid import HYBRID_CANDIDATE_FACTOR, HYBRID_CANDIDATE_LIMIT
-from papers.hybrid import attach_relation_hint
-from papers.hybrid import expand_relation_candidates
-from papers.hybrid import relation_seed_ids
-from papers.hybrid import reciprocal_rank_fusion
-from papers.hybrid import result_key as hybrid_result_key
-from papers.hybrid import sort_hybrid_results
-from papers.metrics import StageTimer
-from papers.rerank import load_cross_encoder
-from papers.rerank import rerank_with
-
-# Structured logging instead of print(): print() carries no level, timestamp or
-# module name, so an incident ends up as an unstructured blob nobody can query.
-# Phase 1 of the five-dimension refactor converts this module's calls; the rest
-# of the codebase still uses print and is converted module by module.
-log = get_logger("paper_store")
-
-
-# The local paper corpus is normally modest.  For unusually large collections,
-# do not turn an interactive RAG request into an unbounded full-corpus scan.
-HYBRID_LEXICAL_MAX_CHUNKS = 5_000
-HYBRID_CANDIDATE_LIMIT = 20
-RRF_K = 60
-DEFAULT_RERANKER_MODEL = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
-RELATION_EXPANSION_SEED_LIMIT = 3
-RELATION_EXPANSION_MAX_PAPERS = 8
-RELATION_EXPANSION_RRF_FACTOR = 0.5
-
-# Chunking moved to papers/chunking.py during the five-dimension refactor: it is
-# pure text processing with no IO, so it can be tested without constructing a
-# PaperStore (which would require ChromaDB, an embedder and a data directory).
-from papers.chunking import (  # noqa: E402
-    _overlap_chars,
-    _longest_prefix_chars,
-    _tokenize_is_unavailable,
-    chunk_text,
-    clean_index_text,
-    limit_chunks_to_tokens,
-    split_oversized_text,
+from papers.chunking import (
+    _overlap_chars, _longest_prefix_chars, _tokenize_is_unavailable,
+    chunk_text, clean_index_text, limit_chunks_to_tokens, split_oversized_text,
 )
+from papers.embeddings import DEFAULT_EMBEDDING_MODEL, Embedder, build_embedder
+from papers.hybrid import (
+    HYBRID_CANDIDATE_FACTOR, HYBRID_CANDIDATE_LIMIT, RRF_K, SEMANTIC_CANDIDATE_FACTOR,
+    RELATION_EXPANSION_MAX_PAPERS, RELATION_EXPANSION_RRF_FACTOR, RELATION_EXPANSION_SEED_LIMIT,
+    SECTION_PRIORITY_BONUS, SECTION_PRIORITY_TERMS, attach_relation_hint, candidate_count,
+    expand_relation_candidates, reciprocal_rank_fusion, relation_seed_ids,
+    result_key as hybrid_result_key, sort_hybrid_results,
+)
+from papers.lexical import (
+    build_index as build_lexical_index, iter_documents as lexical_documents,
+    query_terms as lexical_query_terms, scan_score as scan_lexical,
+    score_index as score_lexical_index, tokenize as lexical_tokenize,
+)
+from papers.metrics import StageTimer
+from papers.rerank import load_cross_encoder, rerank_with
+
+log = get_logger("paper_store")
+HYBRID_LEXICAL_MAX_CHUNKS = 5_000
+DEFAULT_RERANKER_MODEL = "cross-encoder/mmarco-mMiniLMv2-L12-H384-v1"
+DEFAULT_COLLECTION_NAME = "papers"
+
+# Compatibility aliases for existing callers. Tuning values live in papers.hybrid.
+HYBRID_SEMANTIC_CANDIDATE_FACTOR = SEMANTIC_CANDIDATE_FACTOR
+HYBRID_SECTION_PRIORITY_TERMS = SECTION_PRIORITY_TERMS
+HYBRID_SECTION_PRIORITY_BONUS = SECTION_PRIORITY_BONUS
+HYBRID_RELATION_SEED_LIMIT = RELATION_EXPANSION_SEED_LIMIT
+HYBRID_RELATION_MAX_PAPERS = RELATION_EXPANSION_MAX_PAPERS
+HYBRID_RELATION_RRF_FACTOR = RELATION_EXPANSION_RRF_FACTOR
+HYBRID_RRF_K = RRF_K
 
 
 class PaperStoreProtocol(Protocol):
@@ -139,29 +116,6 @@ class PaperStoreProtocol(Protocol):
 
     def get_paper_chunks(self, paper_id: str) -> list[dict]: ...
 
-
-# 集合名可配置，便于换模型时并行建新集合（如 papers_v2）再切换，旧集合留作回滚备份。
-DEFAULT_COLLECTION_NAME = "papers"
-
-# ── 检索调参：集中定义，避免魔数散落在各个方法里 ──
-# Tuning constants moved to papers/hybrid.py with the logic that uses them, so
-# a value and its formula can no longer drift apart.  Re-exported here because
-# the profile script and tests read them off this module.
-SEMANTIC_CANDIDATE_FACTOR = HYBRID_SEMANTIC_CANDIDATE_FACTOR
-HYBRID_CANDIDATE_FACTOR = HYBRID_CANDIDATE_FACTOR
-HYBRID_CANDIDATE_LIMIT = HYBRID_CANDIDATE_LIMIT
-SECTION_PRIORITY_TERMS = HYBRID_SECTION_PRIORITY_TERMS
-SECTION_PRIORITY_BONUS = HYBRID_SECTION_PRIORITY_BONUS
-RELATION_EXPANSION_SEED_LIMIT = HYBRID_RELATION_SEED_LIMIT
-RELATION_EXPANSION_MAX_PAPERS = HYBRID_RELATION_MAX_PAPERS
-RELATION_EXPANSION_RRF_FACTOR = HYBRID_RELATION_RRF_FACTOR
-RRF_K = HYBRID_RRF_K
-
-
-
-# ═══════════════════════════════════════════════════════════════
-#  PaperStore 类
-# ═══════════════════════════════════════════════════════════════
 
 class PaperStore:
     """
@@ -516,27 +470,23 @@ class PaperStore:
         )[:top_k]
 
     def start_embedding_warmup(self) -> Future | None:
-        """Start loading the local query encoder before the worker handles runs.
-
-        The same one-worker executor and active-future marker are used by
-        interactive retrieval.  While startup warming is underway, requests
-        retain the existing lexical fallback instead of competing for a second
-        encoder initialization.
-        """
+        """Warm up on the shared executor so concurrent requests can fall back to BM25."""
         with self._query_lock:
-            active = self._active_query
-            if active is not None and not active.done():
-                return None
-            future = self._query_executor.submit(self._warm_embedding)
-            self._active_query = future
+            return self._submit_query_locked(self._warm_embedding)
 
-            def _clear_finished(done: Future) -> None:
-                with self._query_lock:
-                    if self._active_query is done:
-                        self._active_query = None
+    def _submit_query_locked(self, fn, *args) -> Future | None:
+        if self._active_query is not None and not self._active_query.done():
+            return None
+        future = self._query_executor.submit(fn, *args)
+        self._active_query = future
 
-            future.add_done_callback(_clear_finished)
-            return future
+        def _clear_finished(done: Future) -> None:
+            with self._query_lock:
+                if self._active_query is done:
+                    self._active_query = None
+
+        future.add_done_callback(_clear_finished)
+        return future
 
     def _warm_embedding(self) -> None:
         """Force the first encoder call without querying or mutating papers."""
@@ -551,55 +501,31 @@ class PaperStore:
         timeout_seconds: float = 8.0,
     ) -> tuple[list[dict] | None, str | None]:
         """有界执行 RAG 查询，初始化期间立即退回本地关键词检索。"""
+        args = (query_text, top_k, paper_ids, section)
         with self._query_lock:
-            active = self._active_query
-            if active is not None and not active.done():
-                return self.query_lexical(query_text, top_k, paper_ids, section), (
-                    "嵌入模型仍在后台初始化，以下为本地关键词候选结果。"
-                )
-            future = self._query_executor.submit(
-                self.query_hybrid, query_text, top_k, paper_ids, section,
-            )
-            self._active_query = future
-
-            def _clear_finished(done: Future) -> None:
-                with self._query_lock:
-                    if self._active_query is done:
-                        self._active_query = None
-
-            future.add_done_callback(_clear_finished)
-
+            future = self._submit_query_locked(self.query_hybrid, *args)
+            if future is None:
+                return self.query_lexical(*args), "嵌入模型仍在后台初始化，以下为本地关键词候选结果。"
         try:
             return future.result(timeout=max(0.1, timeout_seconds)), None
         except FutureTimeout:
-            return self.query_lexical(query_text, top_k, paper_ids, section), (
+            return self.query_lexical(*args), (
                 "首次嵌入模型正在后台下载或初始化，以下为本地关键词候选结果；"
                 "完成后会自动恢复语义检索。"
             )
         except Exception as exc:
-            return self.query_lexical(query_text, top_k, paper_ids, section), (
+            return self.query_lexical(*args), (
                 f"RAG 语义检索暂不可用，已改用本地关键词检索："
                 f"{type(exc).__name__}: {exc}"
             )
 
-    @staticmethod
-    def _lexical_tokens(text: str) -> list[str]:
-        """Tokenize text for the small local BM25 index.
-
-        Delegates to ``papers.lexical``; tests and benchmarks still reach this
-        method, so the name stays as the compatibility seam.
-        """
-        return lexical_tokenize(text)
-
-    @classmethod
-    def _query_terms(cls, query_text: str) -> list[str]:
-        """提取适合中英文论文文本的去重检索词。"""
-        return lexical_query_terms(query_text)
-
-    @staticmethod
-    def _result_key(result: dict) -> tuple[str, str, int]:
-        """Return a stable key for merging semantic and lexical candidates."""
-        return hybrid_result_key(result)
+    # Keep the existing store entry points used by profiling scripts.
+    _lexical_tokens = staticmethod(lexical_tokenize)
+    _query_terms = staticmethod(lexical_query_terms)
+    _result_key = staticmethod(hybrid_result_key)
+    _sort_hybrid_results = staticmethod(sort_hybrid_results)
+    _attach_relation_hint = staticmethod(attach_relation_hint)
+    _query_lexical_indexed = staticmethod(score_lexical_index)
 
     def _get_reranker(self):
         """Load the optional local cross-encoder only when a query needs it."""
@@ -636,18 +562,9 @@ class PaperStore:
         return rerank_with(query_text, candidates, reranker.predict)
 
     @staticmethod
-    def _sort_hybrid_results(results: list[dict]) -> list[dict]:
-        return sort_hybrid_results(results)
-
-    @staticmethod
     def _relation_seed_ids(ranked: list[dict]) -> list[str]:
         """Use only already relevant first-pass papers as one-hop relation seeds."""
         return relation_seed_ids(ranked, RELATION_EXPANSION_SEED_LIMIT)
-
-    @staticmethod
-    def _attach_relation_hint(item: dict, hint: dict[str, Any]) -> None:
-        """Expose an auditable retrieval hint without changing paper content."""
-        attach_relation_hint(item, hint)
 
     def _expand_relation_candidates(
         self,
@@ -682,58 +599,29 @@ class PaperStore:
         paper_ids: Optional[list[str]] = None,
         section: Optional[str] = None,
     ) -> list[dict]:
-        """Fuse semantic and lexical candidates with reciprocal-rank fusion.
-
-        The two retrieval scores are not comparable: Chroma returns distances,
-        while lexical retrieval returns term counts.  RRF therefore merges only
-        their ranks, keeps ties deterministic, and needs no extra dependency or
-        persisted index.  On a large local corpus we retain semantic retrieval
-        rather than scanning every chunk on the request path.
-
-        Every exit path is timed into one of four stages.  That includes the
-        early returns: skipping them would bias the averages, and the degraded
-        paths (huge corpus, lexical failure) are exactly when an operator wants
-        to see that a stage stopped being reached.
-        """
+        """Rank fusion keeps Chroma distances and BM25 scores on separate scales."""
         top_k = max(1, min(int(top_k), 20))
         exact = self._query_algorithm_label(query_text, top_k, paper_ids, section)
         if exact:
             return exact
-        candidate_k = min(
-            HYBRID_CANDIDATE_LIMIT,
-            max(
-                top_k * HYBRID_CANDIDATE_FACTOR,
-                getattr(self, "_reranker_candidate_limit", 0)
-                if getattr(self, "_reranker_enabled", False) else 0,
-            ),
-        )
+        rerank_limit = getattr(self, "_reranker_candidate_limit", 0) if getattr(self, "_reranker_enabled", False) else 0
+        candidate_k = candidate_count(top_k, reranker_limit=rerank_limit, hard_limit=HYBRID_CANDIDATE_LIMIT)
         with StageTimer("semantic"):
             semantic = self.query(query_text, candidate_k, paper_ids, section)
-        collection_count = self._collection.count()
-        if collection_count > HYBRID_LEXICAL_MAX_CHUNKS:
-            return [
-                {**item, "retrieval": "semantic"}
-                for item in semantic[:top_k]
-            ]
+        if self._collection.count() > HYBRID_LEXICAL_MAX_CHUNKS:
+            lexical = []
+        else:
+            try:
+                with StageTimer("lexical"):
+                    lexical = self.query_lexical(query_text, candidate_k, paper_ids, section)
+            except Exception:
+                # A failed optional scan must leave semantic results available.
+                lexical = []
 
-        try:
-            with StageTimer("lexical"):
-                lexical = self.query_lexical(query_text, candidate_k, paper_ids, section)
-        except Exception:
-            # A working vector result is more useful than failing the complete
-            # request because a best-effort local keyword scan is unavailable.
-            return [
-                {**item, "retrieval": "semantic"}
-                for item in semantic[:top_k]
-            ]
-
+        if not lexical:
+            return [{**item, "retrieval": "semantic"} for item in semantic[:top_k]]
         if not semantic:
             return lexical[:top_k]
-        if not lexical:
-            return [
-                {**item, "retrieval": "semantic"}
-                for item in semantic[:top_k]
-            ]
 
         fused = reciprocal_rank_fusion(
             (("semantic", semantic), ("keyword", lexical)),
@@ -741,21 +629,13 @@ class PaperStore:
         for item in fused.values():
             item["retrieval"] = "hybrid"
         ranked = self._sort_hybrid_results(list(fused.values()))
-        # Paper relations are a post-hybrid one-hop expansion.  Explicitly
-        # scoped retrieval must remain scoped, so it never walks outside its
-        # supplied paper IDs.
-        # An empty scope is still a scope: never widen it into an unscoped
-        # search that walks relations across the whole library.
+        # Restrict relation expansion to queries without a paper filter.
         with StageTimer("fusion"):
             if not paper_ids:
                 self._expand_relation_candidates(
                     query_text, fused, ranked, candidate_k=candidate_k, section=section,
                 )
                 ranked = self._sort_hybrid_results(list(fused.values()))
-        rerank_limit = (
-            getattr(self, "_reranker_candidate_limit", 0)
-            if getattr(self, "_reranker_enabled", False) else 0
-        )
         if rerank_limit:
             with StageTimer("rerank"):
                 reranked = self._rerank(query_text, ranked[:rerank_limit])
@@ -801,16 +681,8 @@ class PaperStore:
             self._lexical_signature = None
 
     def _build_lexical_index(self) -> dict:
-        """Build postings once so a query only touches the terms it asks for.
-
-        Scanning and tokenizing every chunk per request measured ~160 ms on the
-        1158-chunk corpus, which is most of the hybrid latency once the encoder
-        is fast.  The postings map a term to ``{position: term frequency}``.
-
-        Only the document *source* stays here: the postings are produced by
-        ``papers.lexical``, which is why that module needs no vector store.
-        """
         return build_lexical_index(lexical_documents(self._collection))
+
     def _get_lexical_index(self) -> dict | None:
         """Return the cached postings index, rebuilding it after a corpus change.
 
@@ -830,17 +702,6 @@ class PaperStore:
             self._lexical_index = index
             self._lexical_signature = signature
             return index
-
-    def _query_lexical_indexed(
-        self,
-        index: dict,
-        terms: list[str],
-        top_k: int,
-        paper_ids: Optional[list[str]],
-        section: Optional[str],
-    ) -> list[dict]:
-        """Score only the chunks the query terms actually occur in."""
-        return score_lexical_index(index, terms, top_k, paper_ids, section)
 
     def query_lexical(
         self,

@@ -47,7 +47,7 @@
 .chat-drop-zone strong { font-size: 0.95rem; }
 .chat-drop-zone span { font-size: 0.78rem; color: #b8cce6; }
 .chat-drop-zone .dock-preview-icon { font-size: 1.8rem; }
-@media (max-width: 816px) {
+@media (max-width: 875px) {
   .chat-host, .chat-surface { flex-basis: auto; }
   .right-workspace.has-docked-chat .chat-host:not([hidden]) { height: 75dvh; flex: 0 0 auto; }
   .right-workspace.has-docked-chat .message-list { overflow-y: auto; }
@@ -109,7 +109,7 @@
   .library-layout.with-details { grid-template-columns: minmax(0, 1fr); }
   .library-details { border-left: 0; border-top: 1px solid #363d48; padding: 1rem 0; }
 }
-@media (max-width: 816px) {
+@media (max-width: 875px) {
   .app-navigation { position: sticky; top: 0; align-self: start; height: 100dvh; }
   .application-page { min-height: 100dvh; height: auto; overflow: visible; }
 }
@@ -628,7 +628,7 @@
     display: none;
   }
 }
-@media (max-width: 816px) {
+@media (max-width: 875px) {
   .library-heading {
     align-items: start;
   }

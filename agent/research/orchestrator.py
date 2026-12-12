@@ -19,6 +19,7 @@ from integrations.llm_client import (
     LLMRequestTimeoutError,
     RequestPolicy,
     RequestPriority,
+    parse_json_object,
 )
 from agent.research.evidence import (
     analysis_metrics,
@@ -28,6 +29,7 @@ from agent.research.evidence import (
     compact_analysis_for_prompt,
     format_boundary_ledger,
     format_evidence_matrix,
+    public_search_quality,
     split_tool_evidence,
     strip_citation_markers,
 )
@@ -994,16 +996,7 @@ class ResearchOrchestrator:
             "issues": [str(item)[:300] for item in issues[:4]],
         }
 
-    @staticmethod
-    def _parse_json_object(text: str) -> dict[str, Any]:
-        match = re.search(r"\{.*\}", text, re.DOTALL)
-        if not match:
-            return {}
-        try:
-            value = json.loads(match.group(0))
-        except json.JSONDecodeError:
-            return {}
-        return value if isinstance(value, dict) else {}
+    _parse_json_object = staticmethod(parse_json_object)
 
     @staticmethod
     def _evidence_from_messages(messages: list[dict], role: str, *, unlimited: bool = False) -> list[dict[str, Any]]:
@@ -1110,23 +1103,7 @@ class ResearchOrchestrator:
     @staticmethod
     def _search_evidence_quality(content: str, tool: str) -> dict[str, Any] | None:
         """Extract provider-side relevance metadata for durable evidence cards."""
-        if tool != "search_papers":
-            return None
-        match = re.search(
-            r"检索质量：保留 (\d+)/(\d+) 条 \| 相关性评分: ([0-9.]+)-([0-9.]+) \| "
-            r"已拒绝 (\d+) 条（([^）]*)）",
-            content,
-        )
-        if not match:
-            return None
-        return {
-            "accepted": int(match.group(1)),
-            "total": int(match.group(2)),
-            "score_min": float(match.group(3)),
-            "score_max": float(match.group(4)),
-            "rejected": int(match.group(5)),
-            "rejection_reason": match.group(6)[:300],
-        }
+        return public_search_quality(content) if tool == "search_papers" else None
 
     @staticmethod
     def _relevance_summary(item: dict[str, Any], *, prefix: bool = True) -> str:

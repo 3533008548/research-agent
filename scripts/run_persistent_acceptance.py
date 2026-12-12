@@ -126,7 +126,7 @@ def single_run(output, timeout, run_name="single"):
     The original tool output and deterministic source IDs are both exposed.
     The model chooses all retrieval and stopping decisions, and self-reviews.
     """
-    from infra.config import Config
+    from infra.config import Config, paper_store_options
     from papers.store import PaperStore
     from integrations.llm_client import LLMClient, RequestPolicy, RequestPriority
     from agent.research.autonomous import BudgetedClient
@@ -143,12 +143,7 @@ def single_run(output, timeout, run_name="single"):
     if (target / "budget.sqlite").exists():
         raise FileExistsError("Existing run artifacts: choose a new output directory")
     cfg = Config.load()
-    store = PaperStore(cfg.chroma_dir, embedding_model=cfg.rag_embedding_model,
-        embedding_dimensions=cfg.rag_embedding_dimensions, embedding_max_length=cfg.rag_embedding_max_length,
-        embedding_batch_size=cfg.rag_embedding_batch_size, embedding_device=cfg.rag_embedding_device,
-        collection_name=cfg.rag_embedding_collection, reranker_enabled=cfg.rag_reranker_enabled,
-        reranker_model=cfg.rag_reranker_model, reranker_candidate_limit=cfg.rag_reranker_candidate_limit,
-        reranker_max_length=cfg.rag_reranker_max_length)
+    store = PaperStore(**paper_store_options(cfg))
     projects = ResearchProjects(str(target / "budget.sqlite"))
     project_id = "single-" + uuid.uuid4().hex
     projects.create(project_id, "acceptance-single", FINAL_QUESTION, "local")

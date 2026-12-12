@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import json
 import random
 import re
 import threading
@@ -13,7 +14,7 @@ import time
 from dataclasses import dataclass, field
 from email.utils import parsedate_to_datetime
 from enum import IntEnum
-from typing import Callable
+from typing import Any, Callable
 
 import requests
 
@@ -692,3 +693,14 @@ class LLMClient:
         if error:
             return f"模型请求失败: {type(error).__name__}: {error}"
         return "模型请求在总截止时间内未完成"
+
+
+def parse_json_object(text: str) -> dict[str, Any]:
+    match = re.search(r"\{.*\}", text, re.DOTALL)
+    if not match:
+        return {}
+    try:
+        value = json.loads(match.group(0))
+    except json.JSONDecodeError:
+        return {}
+    return value if isinstance(value, dict) else {}

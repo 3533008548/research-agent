@@ -15,6 +15,7 @@ import sqlite3
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from runs.contract import TOOL_PURPOSES
 from infra.cancellation import RequestCancelledError, raise_if_cancelled
 from tools.catalog import get_tool_definition
 from tools.dispatch import execute_tool
@@ -95,6 +96,7 @@ class ToolRuntime:
         name: str,
         args: dict[str, Any],
         *,
+        purpose: str | None = None,
         paper_store=None,
         vision_model: str = "",
         profile_manager=None,
@@ -105,10 +107,13 @@ class ToolRuntime:
         """Run one existing tool without exposing its arguments or result to traces."""
         name = str(name or "")[:80]
         call_id = uuid.uuid4().hex
+        trace = {"tool": name or "unknown", "call_id": call_id}
+        if purpose in TOOL_PURPOSES:
+            trace["purpose"] = purpose
         definition = get_tool_definition(name)
         def rejected(code, error_type, phase='access'):
             failure = ToolFailure(code=code, phase=phase, retryable=False)
-            self._emit('tool_failed', tool=name or 'unknown', call_id=call_id,
+            self._emit('tool_failed', **trace,
                        error_type=error_type, error_details=failure.error_details)
             return str(failure)
         if definition is None:
@@ -124,7 +129,7 @@ class ToolRuntime:
 
         self._ensure_active("before_tool")
         started_at = time.perf_counter()
-        self._emit("tool_started", tool=name, call_id=call_id)
+        self._emit("tool_started", **trace)
         try:
             if name in RESULT_TOOLS:
                 try:
@@ -135,7 +140,7 @@ class ToolRuntime:
                 except (ValueError, OSError, sqlite3.Error):
                     text = ToolFailure(code='TOOL_RESULT_READ_FAILED', phase='result_storage', retryable=False)
                 self._ensure_active('after_result_read')
-                self._emit('tool_failed' if text.startswith('❌') else 'tool_finished', tool=name, call_id=call_id,
+                self._emit('tool_failed' if text.startswith('❌') else 'tool_finished', **trace,
                            **({'error_type': 'ToolResultError', 'error_details': failure_details(text)} if text.startswith('❌') else {}),
                            duration_ms=round((time.perf_counter() - started_at) * 1000, 1))
                 return str(text)
@@ -155,8 +160,7 @@ class ToolRuntime:
         except (RequestCancelledError, ToolDeadlineExceeded) as exc:
             self._emit(
                 "tool_failed",
-                tool=name,
-                call_id=call_id,
+                **trace,
                 duration_ms=round((time.perf_counter() - started_at) * 1_000, 1),
                 error_type=type(exc).__name__,
             )
@@ -184,12 +188,11 @@ class ToolRuntime:
         except (OSError, sqlite3.Error):
             # The action already happened. Never retry a write tool just to recover its output.
             failure = ToolFailure(code='TOOL_RESULT_STORAGE_FAILED', phase='result_storage', evidence_status='unknown')
-            self._emit('tool_failed', tool=name, call_id=call_id, error_type='ToolResultStorageError', error_details=failure.error_details)
+            self._emit('tool_failed', **trace, error_type='ToolResultStorageError', error_details=failure.error_details)
             return str(failure)
         self._emit(
             "tool_failed" if raw.lstrip().startswith("❌") else "tool_finished",
-            tool=name,
-            call_id=call_id,
+            **trace,
             **({"error_type": "ToolResultError", "error_details": diagnostics} if diagnostics else {}),
             duration_ms=round((time.perf_counter() - started_at) * 1_000, 1),
             rag_keyword_fallback=name == "query_papers" and "关键词候选" in text,
