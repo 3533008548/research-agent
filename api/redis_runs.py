@@ -743,6 +743,10 @@ class RedisResearchRunManager(_RedisRunStream):
         run = self.project_run(project)
         self.agent.sessions.update_research_run(run["run_id"], status=run["status"],
             final_answer=run["final_answer"], evidence=run["evidence"], plan=run["plan"], trace=run["trace"])
+        memory = getattr(self.agent, "recollections", None)
+        if memory and run["status"] == "completed" and project.get("memory_topic") is not None:
+            memory.research_finished(run["thread_id"], project["memory_topic"], run["run_id"],
+                                     project.get("memory"), version=project["goal_version"])
         return run
 
     def control(self, project_id, action, *, message="", event_id=None):
@@ -771,7 +775,9 @@ class RedisResearchRunManager(_RedisRunStream):
                 if not query.strip():
                     raise ValueError("research query is blank")
                 run = self.agent.sessions.create_research_run(session_id, query, status="queued")
-                project = self.projects.create(run["run_id"], session_id, query, scope)
+                memory = getattr(self.agent, "recollections", None)
+                topic = memory.topic(session_id) if memory else None
+                project = self.projects.create(run["run_id"], session_id, query, scope, memory_topic=topic)
                 self.flush_outbox()
                 return self.sync_project(project)
         if resume:

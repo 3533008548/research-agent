@@ -23,6 +23,7 @@ from api.workspace_uploads import WorkspaceUploadStore
 from papers.library import LibraryStore
 from papers.translations import PaperTranslations
 from api.library_routes import router as library_router
+from api.memory_routes import router as memory_router
 
 
 def _default_badcase_store(agent) -> BadcaseStore:
@@ -92,6 +93,7 @@ def create_app(
     )
     app.include_router(router)
     app.include_router(library_router)
+    app.include_router(memory_router)
     return app
 
 

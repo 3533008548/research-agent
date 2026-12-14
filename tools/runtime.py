@@ -18,6 +18,7 @@ from typing import Any, Callable
 from runs.contract import TOOL_PURPOSES
 from infra.cancellation import RequestCancelledError, raise_if_cancelled
 from tools.catalog import get_tool_definition
+from tools.memory import CONTEXT_TOOLS, MEMORY_TOOLS
 from tools.dispatch import execute_tool
 from tools.results import (HEADER, RESULT_TOOLS, ToolResultStore, handle_result_tool,
                           page_view, source_reference)
@@ -89,7 +90,7 @@ class ToolRuntime:
 
     def _is_allowed(self, name: str) -> bool:
         allowed = self.context.allowed_tool_names
-        return allowed is None or name in allowed or (name in RESULT_TOOLS and bool(allowed - RESULT_TOOLS))
+        return allowed is None or name in allowed or (name in RESULT_TOOLS and bool(allowed - RESULT_TOOLS - CONTEXT_TOOLS))
 
     def execute(
         self,
@@ -101,6 +102,7 @@ class ToolRuntime:
         vision_model: str = "",
         profile_manager=None,
         memory_store=None,
+        memory_turn=None,
         llm_client=None,
         model: str = "",
     ) -> str:
@@ -154,6 +156,7 @@ class ToolRuntime:
                 llm_client=llm_client,
                 model=model,
                 session_id=self.context.session_id,
+                **({"memory_turn": memory_turn} if memory_turn is not None else {}),
                 cancel_event=self.context.cancel_event,
             )
             self._ensure_active("after_tool")
@@ -179,6 +182,11 @@ class ToolRuntime:
         if raw.lstrip().startswith('❌') and not diagnostics:
             raw = ToolFailure(code='TOOL_REPORTED_FAILURE', evidence_status='unknown', legacy_reason=raw)
             diagnostics = raw.error_details
+        if name in MEMORY_TOOLS:
+            # No secondary copy in the paginated evidence store.
+            self._emit("tool_failed" if raw.lstrip().startswith("❌") else "tool_finished", **trace,
+                       duration_ms=round((time.perf_counter() - started_at) * 1000, 1))
+            return str(raw)[:definition.result_limit]
         try:
             record = self.result_store().save(
                 session_id=self._result_session, run_id=self.context.run_id,

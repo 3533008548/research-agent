@@ -16,6 +16,7 @@ from tools.profile_tool import handle_read_profile, handle_update_profile
 from infra.cancellation import raise_if_cancelled
 from tools.catalog import TOOL_NAMES, get_tool_definition
 from tools.results import RESULT_TOOLS
+from tools.memory import MEMORY_TOOLS, handle_memory
 
 
 from papers.translations import manage_translation
@@ -41,36 +42,9 @@ _TOOL_HANDLERS = {
 # Result retrieval must pass the runtime's session and capability boundary.
 _TOOL_HANDLERS.update({name: lambda *_a, **_k: '❌ 请通过当前会话的 ToolRuntime 读取已保存结果。' for name in RESULT_TOOLS})
 
-_EXECUTABLE_TOOL_NAMES = frozenset({*_TOOL_HANDLERS, "memory_search"})
+_EXECUTABLE_TOOL_NAMES = frozenset({*_TOOL_HANDLERS, *MEMORY_TOOLS})
 if TOOL_NAMES != _EXECUTABLE_TOOL_NAMES:
     raise RuntimeError("工具目录与执行分发器不一致")
-
-
-def _search_memory(args: dict, memory_store, session_id: str = "") -> str:
-    """Render current-session summaries and global paper facts compactly."""
-    if not memory_store:
-        return "❌ 记忆模块未启用。"
-    query = str(args.get("query", "") or "").strip()
-    if not query:
-        return "❌ 请提供记忆搜索词。"
-    summaries = memory_store.search_summaries(query, session_id, limit=3)
-    triples = memory_store.search_triples(query, limit=5)
-    if not summaries and not triples:
-        return "📭 未找到相关记忆。"
-    lines = [f"📚 记忆搜索结果 — 「{query}」:"]
-    if summaries:
-        lines.append("\n**当前会话摘要**")
-        lines.extend(
-            f"  • {item['summary']}"
-            for item in summaries
-        )
-    if triples:
-        lines.append("\n**论文事实**")
-        lines.extend(
-            f"  • {item['paper_title']} → {item['relation']}: {item['value']}"
-            for item in triples
-        )
-    return "\n".join(lines)
 
 
 def execute_tool(
@@ -84,11 +58,12 @@ def execute_tool(
     llm_client=None,
     model: str = "",
     cancel_event=None,
+    memory_turn=None,
 ) -> str:
     """工具分发入口"""
     raise_if_cancelled(cancel_event, "工具调用已取消")
-    if name == "memory_search":
-        result = _search_memory(args, memory_store, session_id)
+    if name in MEMORY_TOOLS:
+        result = handle_memory(name, args, memory_store, session_id, memory_turn)
         raise_if_cancelled(cancel_event, "工具调用已取消")
         return result
     handler = _TOOL_HANDLERS.get(name)

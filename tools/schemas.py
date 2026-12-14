@@ -1,6 +1,9 @@
 """Function-calling schemas for built-in tools."""
 
 
+from tools.memory import schemas as memory_schemas
+
+
 def _tool(name: str, description: str, properties: dict | None = None, **constraints) -> dict:
     parameters = {"type": "object", "properties": properties or {}, **constraints}
     return {"type": "function", "function": {
@@ -159,10 +162,7 @@ def _raw_tool_schemas() -> list[dict]:
             "读取指定画像章节的条目原文，包含未注入对话摘要的已读论文。删除或修正前用此工具确认完整原文。", {
                 "section": {"type": "string", "enum": ["研究方向", "偏好设置", "活跃问题", "已读论文"]},
             }, required=["section"]),
-        _tool("memory_search",
-            "搜索当前会话摘要和全局论文关系三元组（论文→方法/结果）。", {
-                "query": {"type": "string", "description": "搜索词"},
-            }, required=["query"]),
+        *memory_schemas(_tool),
     ]
 
 

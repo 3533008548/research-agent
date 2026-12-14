@@ -8,7 +8,6 @@
 from __future__ import annotations
 
 import json
-import re
 import sqlite3
 import threading
 import uuid
@@ -17,6 +16,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Any
 
+from sessions.memory.history import MessageIndex
 from runs.contract import (
     RUN_EVENT_SCHEMA_VERSION,
     infer_persisted_event_type,
@@ -203,17 +203,7 @@ class SessionStore:
         ):
             if not self._table_has_column("agent_run_events", column):
                 self._conn.execute(f"ALTER TABLE agent_run_events ADD COLUMN {column} {definition}")
-        self._session_message_fts_available = False
-        try:
-            self._conn.execute(
-                "CREATE VIRTUAL TABLE IF NOT EXISTS agent_session_messages_fts "
-                "USING fts5(thread_id UNINDEXED, role UNINDEXED, content, tokenize='unicode61')"
-            )
-            self._session_message_fts_available = True
-        except sqlite3.OperationalError:
-            # FTS5 is present in CPython's bundled SQLite, but a system build
-            # may omit it.  The bounded lexical fallback below remains correct.
-            self._session_message_fts_available = False
+        self.message_index = MessageIndex(self._conn)
         self._conn.commit()
 
     @staticmethod
@@ -408,73 +398,16 @@ class SessionStore:
                 "VALUES (?, ?, ?, ?)",
                 (thread_id, role, text[:20_000], now),
             )
-            if self._session_message_fts_available:
-                try:
-                    self._conn.execute(
-                        "INSERT INTO agent_session_messages_fts(rowid, thread_id, role, content) "
-                        "VALUES (?, ?, ?, ?)",
-                        (int(cursor.lastrowid), thread_id, role, text[:20_000]),
-                    )
-                except sqlite3.OperationalError:
-                    self._session_message_fts_available = False
+            self.message_index.append(int(cursor.lastrowid), thread_id, role, text[:20_000])
 
     @_synchronized
     def search_session_messages(
         self, thread_id: str, query: str, *, limit: int = 3,
     ) -> list[dict[str, Any]]:
         """Find bounded prior visible messages without exposing tool payloads."""
-        text = " ".join(str(query or "").split())[:500]
-        if not text:
+        if not query or not self.get(thread_id):
             return []
-        capped_limit = max(1, min(int(limit), 10))
-        rows: list[sqlite3.Row] = []
-        if self._session_message_fts_available:
-            fts_query = self._fts_query(text)
-            if fts_query:
-                try:
-                    rows = self._conn.execute(
-                        "SELECT rowid AS id, thread_id, role, content "
-                        "FROM agent_session_messages_fts "
-                        "WHERE thread_id=? AND agent_session_messages_fts MATCH ? "
-                        "ORDER BY rank LIMIT ?",
-                        (thread_id, fts_query, capped_limit),
-                    ).fetchall()
-                except sqlite3.OperationalError:
-                    self._session_message_fts_available = False
-        if not rows:
-            rows = self._conn.execute(
-                "SELECT id, thread_id, role, content FROM agent_session_messages "
-                "WHERE thread_id=? ORDER BY id DESC LIMIT 80",
-                (thread_id,),
-            ).fetchall()
-            ranked = [(self._lexical_score(text, str(row["content"])), row) for row in rows]
-            ranked.sort(key=lambda pair: (pair[0], int(pair[1]["id"])), reverse=True)
-            return [dict(row) for score, row in ranked if score > 0][:capped_limit]
-        return [dict(row) for row in rows]
-
-    @staticmethod
-    def _fts_query(text: str) -> str:
-        return " OR ".join(f'"{term}"' for term in SessionStore._search_terms(text)[:8])
-
-    @staticmethod
-    def _search_terms(text: str) -> list[str]:
-        terms: list[str] = []
-        for token in re.findall(r"[A-Za-z0-9_.:/+\-]+|[\u4e00-\u9fff]+", text.casefold()):
-            if len(token) <= 1:
-                continue
-            terms.append(token)
-            if all('\u4e00' <= char <= '\u9fff' for char in token):
-                terms.extend(token[index:index + 2] for index in range(len(token) - 1))
-        return list(dict.fromkeys(term for term in terms if len(term) > 1))
-
-    @staticmethod
-    def _lexical_score(query: str, content: str) -> int:
-        query_folded = query.casefold()
-        content_folded = content.casefold()
-        score = 20 if query_folded in content_folded else 0
-        terms = SessionStore._search_terms(query_folded)
-        score += sum(content_folded.count(term) for term in terms)
-        return score
+        return self.message_index.search(thread_id, query, limit)
 
     @staticmethod
     def _decode_json(value: str, fallback: Any) -> Any:
@@ -898,7 +831,7 @@ class SessionStore:
                 # the same transaction but are not checkpoint diagnostics.
                 if table not in {
                     "experiment_runs", "run_steers", "agent_session_context",
-                    "agent_session_messages", "agent_session_messages_fts",
+                    "agent_session_messages", "agent_session_messages_fts", "agent_recall_index",
                 }:
                     deleted[table] = cursor.rowcount
         return deleted

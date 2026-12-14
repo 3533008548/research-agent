@@ -5358,8 +5358,9 @@ class TestAuditRegressionFixes(unittest.TestCase):
             def invoke(self, _state, config):
                 return {"messages": [{"role": "assistant", "content": "完成"}]}
 
+        from tools.memory import CONTEXT_TOOLS
         cases = (
-            ("超时发生时系统应如何处理？", set()),
+            ("超时发生时系统应如何处理？", set(CONTEXT_TOOLS)),
         )
         with tempfile.TemporaryDirectory() as tmp:
             agent = ResearchAgent(Config(

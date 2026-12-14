@@ -2,22 +2,10 @@
 
 from __future__ import annotations
 
-import math
-import re
-from collections import Counter
 from typing import Any, Callable, Iterable, Iterator
 
-# BM25 parameters. k1 controls term-frequency saturation, b controls length
-# normalisation strength, and scale only affects the output magnitude.
-BM25_K1 = 1.5
-BM25_B = 0.75
-BM25_SCALE = 2.5
-
-# Latin words are matched with a hyphen/underscore tail so identifiers such as
-# "cross_entropy" survive as one term.  CJK has no spaces, so it is handled as
-# character bigrams below instead of word tokens.
-_LATIN_TOKEN = re.compile(r"[a-zA-Z][a-zA-Z0-9_-]{1,}")
-_CJK_CHAR = re.compile(r"[一-鿿]")
+# Preserve the historical tokenization API and public scoring constants.
+from infra.lexical import BM25_B, BM25_K1, BM25_SCALE, add_document, bm25_scores, tokenize
 
 # Keys copied onto every lexical candidate.  Kept explicit rather than dumping
 # the metadata dict, so retrieval results have the same shape regardless of what
@@ -33,17 +21,6 @@ _ENTRY_FIELDS = (
     ("element_id", ""),
     ("element_kind", "text"),
 )
-
-
-def tokenize(text: str) -> list[str]:
-    """Split text into the token stream the local BM25 index uses.
-
-    Latin script goes through a regex; CJK has no word delimiters, so adjacent
-    character bigrams approximate words without pulling in a segmenter.
-    """
-    latin_terms = _LATIN_TOKEN.findall(text.lower())
-    cjk = "".join(_CJK_CHAR.findall(text))
-    return latin_terms + [cjk[i:i + 2] for i in range(max(len(cjk) - 1, 0))]
 
 
 def query_terms(query_text: str) -> list[str]:
@@ -81,13 +58,8 @@ def _build_index(documents, tokenize_fn, query_terms=None):
     lengths: list[int] = []
     postings: dict[str, dict[int, int]] = {}
     for document, metadata in documents:
-        tokens = tokenize_fn(document or "")
-        position = len(entries)
-        lengths.append(len(tokens))
+        add_document(lengths, postings, tokenize_fn(document or ""), query_terms)
         entries.append(_entry_from(document, metadata))
-        for term, count in Counter(tokens).items():
-            if query_terms is None or term in query_terms:
-                postings.setdefault(term, {})[position] = count
     return {"entries": entries, "lengths": lengths, "postings": postings}
 
 
@@ -134,32 +106,7 @@ def _rank(index, terms, top_k, allowed):
     if not allowed:
         return []
 
-    # BM25 statistics are scoped to the candidate set, not the whole corpus —
-    # this matches the pre-index implementation, so scores are unchanged.
-    document_count = len(allowed)
-    average_length = sum(lengths[position] for position in allowed) / document_count
-
-    scores: dict[int, float] = {}
-    for term in terms:
-        hits = postings.get(term)
-        if not hits:
-            continue
-        document_frequency = (
-            len(hits) if len(allowed) == len(entries) else len(hits.keys() & allowed)
-        )
-        idf = math.log(
-            1 + (document_count - document_frequency + 0.5) / (document_frequency + 0.5)
-        )
-        for position, frequency in hits.items():
-            if position not in allowed:
-                continue
-            denominator = frequency + BM25_K1 * (
-                1 - BM25_B + BM25_B * lengths[position] / average_length
-            )
-            scores[position] = (
-                scores.get(position, 0.0) + idf * frequency * BM25_SCALE / denominator
-            )
-
+    scores = bm25_scores(lengths, postings, terms, allowed)
     positions = range(len(entries)) if scan else scores
     ranked = [(pos, round(scores[pos], 6)) for pos in positions if pos in scores]
     ranked = [item for item in ranked if item[1] > 0]

@@ -128,13 +128,13 @@ class ResearchProjects:
             return [{**json.loads(row["payload"]), "id": row["event_id"], "created_at": row["created_at"]}
                     for row in reversed(rows)]
 
-    def create(self, project_id, session_id, question, scope="both", *, max_calls=48, max_tokens=400000):
+    def create(self, project_id, session_id, question, scope="both", *, max_calls=48, max_tokens=400000, memory_topic=None):
         with self.transaction():
             existing = self._get(project_id)
             if existing:
                 return existing
             project = dict(project_id=project_id, origin_session_id=session_id, question=question,
-                           scope=scope, goal_version=1, execution_state="active", end_reason="",
+                           scope=scope, memory_topic=memory_topic, goal_version=1, execution_state="active", end_reason="",
                            criteria=[], constraints=[], claims=[], gaps=[], evidence=[], decisions=[],
                            report="", critique={}, waiting_for=[], task_history=[], no_progress=0,
                            report_version=0, claims_version=0,
@@ -398,6 +398,7 @@ class ResearchProjects:
             return
         elif action == "finish" and project["report"] and project["critique"]:
             project["execution_state"] = "ended"
+            project["memory"] = decision.get("memory", "")
             passed = project["critique"].get("verdict") == "pass" and bool(project["evidence"])
             project["end_reason"] = project["end_reason"] or ("fulfilled" if passed and decision.get("criteria_met") is True else "insufficient_evidence")
             if project["end_reason"] == "budget":

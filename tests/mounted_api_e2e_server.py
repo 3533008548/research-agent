@@ -29,6 +29,8 @@ from api.redis_runs import RedisChatRunBroker, RedisChatRunManager, RedisChatRun
 from infra.config import Config
 from integrations.llm_client import LLMRequestFailedError, LLMRequestTimeoutError
 from sessions.store import SessionStore
+from sessions.memory.manager import MemoryManager
+from sessions.memory_store import MemoryStore
 
 
 class _E2EAgent:
@@ -40,6 +42,8 @@ class _E2EAgent:
     def __init__(self, cfg) -> None:
         self.cfg = cfg
         self.sessions = SessionStore(cfg.checkpoint_db)
+        self.memory = MemoryStore(cfg.memory_db)
+        self.recollections = MemoryManager(self.memory, self.sessions)
         self._thread_id = str(self.sessions.create("浏览器 E2E 会话")["thread_id"])
         self._traces: dict[str, dict] = {}
         self.calls: list[dict[str, str]] = []
@@ -61,6 +65,8 @@ class _E2EAgent:
 
     def delete_session(self, session_id: str) -> bool:
         deleted = self.sessions.delete(session_id)
+        if deleted:
+            self.memory.delete_summaries(session_id)
         if deleted and session_id == self._thread_id:
             remaining = self.sessions.list()
             if remaining:

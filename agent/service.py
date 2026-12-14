@@ -40,7 +40,7 @@ from sessions.references import (
     observe_user_message,
     render_reference_context,
 )
-from sessions.recall import render_session_recall, should_recall_session_history
+from sessions.memory.manager import MemoryManager
 from agent.graph import build_graph
 from integrations.llm_client import LLMClient, LLMClientError
 from sessions.profile import ProfileManager
@@ -49,6 +49,7 @@ from infra.resilience import CircuitBreaker
 from runs.contract import execution_metadata, safe_error_details, graph_activity_event
 from sessions.store import SessionStore
 from tools.catalog import get_tool_definition
+from tools.memory import CONTEXT_TOOLS
 from tools.runtime import ToolExecutionContext
 
 
@@ -202,6 +203,9 @@ class ResearchAgent:
 
         # 会话目录与 LangGraph checkpoint 共用同一个 SQLite 文件，便于原子删除。
         self.sessions = SessionStore(cfg.checkpoint_db)
+        self.recollections = MemoryManager(
+            self.memory, self.sessions, vectors=getattr(self._paper_store, "embed_snippets", None),
+        )
         if self.sessions.ensure_legacy_session():
             print("      💾 已迁移旧对话为「历史会话」", file=sys.stderr)
         cleaned_checkpoints = self.sessions.cleanup_orphaned_checkpoints()
@@ -318,22 +322,15 @@ class ResearchAgent:
             # request is cancelled or a later transcript compaction happens.
             self.sessions.save_reference_state(thread_id, reference_state)
             reference_context = render_reference_context(reference_state, reference_resolution)
-            session_recall = ""
-            if should_recall_session_history(user_input):
-                try:
-                    session_recall = render_session_recall(
-                        self.sessions.search_session_messages(thread_id, user_input),
-                    )
-                except Exception:
-                    # Recall is supplementary: a local index problem must not
-                    # prevent the foreground turn from using its checkpoint.
-                    session_recall = ""
+            topic = self.recollections.topic(thread_id)
+            session_recall = self.recollections.recall(thread_id, user_input)
             state = {
                 "messages": [{"role": "user", "content": user_input}],
                 "metadata": {
                     "session_id": thread_id,
                     "reference_context": reference_context,
                     "session_recall": session_recall,
+                    "memory_topic": topic,
                 },
             }
             self._retry_inputs[thread_id] = {"user_input": user_input}
@@ -406,7 +403,7 @@ class ResearchAgent:
                 return notes
 
             graph_step_limit = MAX_AGENT_GRAPH_STEPS
-            allowed_tool_names = set() if should_answer_without_tools(user_input) else None
+            allowed_tool_names = set(CONTEXT_TOOLS) if should_answer_without_tools(user_input) else None
             if allowed_tool_names is not None:
                 _record_event({"type": "tool_policy", "policy": "direct_engineering_answer"})
             app = None
@@ -469,6 +466,12 @@ class ResearchAgent:
                     last_failure = next((event for event in reversed(trace_events)
                                          if event.get("type") == "tool_failed"), {})
                     error_details = safe_error_details(last_failure.get("error_details"))
+                if outcome == "success" and last.get("role") == "assistant" and answer:
+                    self.recollections.complete(
+                        thread_id, result.get("metadata", {}).get("memory_topic", topic), user_input,
+                        chat_run_id, messages, usage, client=self.llm_client, model=self.model,
+                        timeout=self.cfg.verify_timeout_seconds,
+                    )
                 return answer
             except RequestCancelledError:
                 answer = "⏹️ 请求已取消。"
@@ -580,16 +583,12 @@ class ResearchAgent:
                 self.sessions.get_reference_state(thread_id), query,
             )
             self.sessions.save_reference_state(thread_id, reference_state)
+            topic = self.recollections.topic(thread_id)
             research_context_parts = [
+                self.recollections.context(thread_id, query, topic=topic, budget=650),
                 render_reference_context(reference_state, reference_resolution),
+                self.recollections.recall(thread_id, query),
             ]
-            if should_recall_session_history(query):
-                try:
-                    research_context_parts.append(render_session_recall(
-                        self.sessions.search_session_messages(thread_id, query),
-                    ))
-                except Exception:
-                    pass
             if context:
                 research_context_parts.append(context)
             research_context = "\n\n".join(
@@ -636,6 +635,8 @@ class ResearchAgent:
             for key in ("prompt", "completion", "total", "calls"):
                 usage[key] = usage.get(key, 0) + result.usage.get(key, 0)
             usage["last_round_cost"] = 0
+            if getattr(result, "status", "") == "completed" and not resume:
+                self.recollections.research_finished(thread_id, topic, result.run_id, getattr(result, "memory", ""))
             visible_query = "继续上次深度研究" if resume else query
             self.sessions.touch(thread_id, visible_query)
             self.sessions.save_usage(thread_id, usage)
@@ -801,7 +802,7 @@ class ResearchAgent:
             deleted = self.sessions.delete(thread_id)
             if not deleted:
                 return False
-            self.memory.delete_summaries(thread_id)
+            self.recollections.delete_session(thread_id)
             self._usage_cache.pop(thread_id, None)
             self._retry_inputs.pop(thread_id, None)
             if self._thread_id == thread_id:
@@ -994,6 +995,7 @@ class ResearchAgent:
             cancel_event=cancel_event,
             profile_manager=self.profile,
             memory_store=self.memory,
+            memory_manager=self.recollections,
             verify_timeout_seconds=self.cfg.verify_timeout_seconds,
             verify_guard=self.verify_guard,
             llm_client=self.llm_client,

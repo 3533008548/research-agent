@@ -16,6 +16,7 @@ from typing import Any, Callable
 
 from tools.schemas import _raw_tool_schemas
 from tools.results import RESULT_TOOLS
+from tools.memory import CONTEXT_TOOLS, MEMORY_TOOLS
 
 
 @dataclass(frozen=True)
@@ -53,7 +54,7 @@ _PRESENTATION = {
     "delete_paper": ("论文删除", 3_000),
     "update_profile": ("用户画像更新", 3_000),
     "read_profile": ("用户画像读取", 6_000),
-    "memory_search": ("记忆检索", 1_500),
+    **MEMORY_TOOLS,
 }
 
 
@@ -125,5 +126,5 @@ def get_tool_schemas(allowed_tool_names: set[str] | frozenset[str] | None = None
     return [
         deepcopy(definition.schema)
         for definition in (*TOOL_CATALOG, *external)
-        if allowed is None or definition.name in allowed or (definition.name in RESULT_TOOLS and bool(allowed - RESULT_TOOLS))
+        if allowed is None or definition.name in allowed or (definition.name in RESULT_TOOLS and bool(allowed - RESULT_TOOLS - CONTEXT_TOOLS))
     ]

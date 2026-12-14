@@ -1,0 +1,24 @@
+.memory-panel { overflow-wrap: anywhere; font-size: .86rem; }
+.memory-panel fieldset { margin: 0; padding: 0; min-width: 0; border: 0; }
+.memory-heading, .memory-row { display: flex; align-items: center; gap: .7rem; flex-wrap: wrap; }
+.memory-heading { justify-content: space-between; margin-bottom: 1rem; }
+.memory-heading h2 { margin: 0; }
+.memory-panel select { min-width: 0; max-width: min(14rem, 100%); padding: .56rem; color: var(--text); background: var(--surface); border: 1px solid var(--edge); border-radius: 5px; font: inherit; }
+.memory-row input { flex: 1 1 12rem; }
+.memory-help { margin: .75rem 0 1.4rem; font-size: .8rem; color: var(--subtle); line-height: 1.7; }
+.memory-filter { margin: 1.5rem 0 .8rem; padding-top: 1.3rem; border-top: 1px solid var(--line); }
+.memory-note { margin-top: .75rem; padding: 1rem; border: 1px solid var(--edge); border-radius: 8px; background: var(--panel); }
+.memory-note p { margin: .45rem 0; white-space: pre-wrap; line-height: 1.65; }
+.memory-note .memory-row { margin-top: .8rem; }
+.memory-note .text-button { font-size: .8rem; }
+.memory-label { font-size: .75rem; color: var(--link); }
+.memory-confirm { font-size: .82rem; color: var(--subtle); }
+.memory-note ol { margin-bottom: 0; padding-left: 1.35rem; }
+.memory-note li { padding-top: .55rem; }
+.text-button.memory-topic { display: block; max-width: calc(100% - .8rem); color: var(--link); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: .1rem .4rem; }
+
+@media (max-width: 570px) {
+  .memory-panel fieldset > form { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .memory-panel fieldset > form select { grid-column: 1 / -1; max-width: 100%; }
+  .memory-panel fieldset > form input { width: 100%; font-size: .8rem; }
+}

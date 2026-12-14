@@ -501,25 +501,8 @@ def handle_read_pdf(args: dict, paper_store=None, memory_store=None, **_kwargs) 
             print(f"      ⚠️ RAG 索引失败: {exc}", file=sys.stderr)
             return f"❌ PDF 未索引：入库自检失败，原有论文索引未改动。{type(exc).__name__}: {exc}"
 
-    if paper_store:
-        try:
-            from sessions.memory_store import MemoryStore
-
-            owns_memory_store = memory_store is None
-            store = memory_store or MemoryStore(str(paths.memory_db))
-            methods = re.findall(
-                r"(?:使用|采用|基于|提出|方法[是为]|model[ is]|method[ is]|approach[ is])\s*[（(]*\s*(.{10,60})",
-                result[:5000],
-            )
-            for method in methods[:3]:
-                store.add_triple(title, "uses_method", method.strip().rstrip("，。,."))
-            for number in re.findall(r"(\d+\.?\d*\s*%)", result[:5000])[:2]:
-                store.add_triple(title, "achieves", number.strip())
-            if owns_memory_store:
-                store.close()
-        except Exception:
-            pass
-
+    # Keep results tied to the source map. Unlabelled percentages and method
+    # fragments are not evidence and must not enter global long-term memory.
     if snapshot:
         from papers.library import LibraryStore, now
         with LibraryStore(paths).db() as db:

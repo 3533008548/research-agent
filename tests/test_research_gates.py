@@ -298,6 +298,13 @@ class TestCitationGateEndToEnd(unittest.TestCase):
         self.assertEqual(result.status, "completed")
         self.assertEqual(saved["status"], "completed")
 
+    def test_model_can_omit_or_write_a_research_handoff_only_after_quality_passes(self):
+        critic = '{"verdict":"pass","issues":[],"memory":"对照组仍需复现"}'
+        result, _ = self._run("结论 [E1]<!--ref:E1--><!--anchor:page:3-->", critic=critic)
+        self.assertEqual(result.memory, "对照组仍需复现")
+        result, _ = self._run("错误引用 [E9]<!--ref:E9--><!--anchor:none-->", critic=critic)
+        self.assertEqual(result.memory, "")
+
     def test_a_critic_timeout_preserves_the_report_without_passing_it(self):
         from integrations.llm_client import LLMRequestTimeoutError
 

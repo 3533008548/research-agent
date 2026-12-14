@@ -469,6 +469,20 @@ class PaperStore:
             key=lambda item: (item["distance"], item["title"], item["chunk_index"]),
         )[:top_k]
 
+    def embed_snippets(self, query: str, texts: list[str], timeout: float = 0.35):
+        """Best-effort local encoding without adding anything to the paper corpus."""
+        def encode():
+            return self._embed_fn.embed_query([query])[0], self._embed_fn(texts)
+
+        with self._query_lock:
+            future = self._submit_query_locked(encode)
+        if future is None:
+            return None
+        try:
+            return future.result(timeout=timeout)
+        except TimeoutError:
+            return None
+
     def start_embedding_warmup(self) -> Future | None:
         """Warm up on the shared executor so concurrent requests can fall back to BM25."""
         with self._query_lock:

@@ -60,7 +60,7 @@ export function App() {
   const rightChatTab = useRef<HTMLButtonElement>(null);
   const library = useLibrary(apiKey);
   const [selectedDocument, setSelectedDocument] = useState<LibraryDocument | null>(null);
-  const [settingsSection, setSettingsSection] = useState<"general"|"daily"|"profile">("general");
+  const [settingsSection, setSettingsSection] = useState<"general"|"daily"|"profile"|"memory">("general");
   const [translationRequest, setTranslationRequest] = useState({id:"", sequence:0});
   const [readerActions, setReaderActions] = useState<HTMLDivElement | null>(null);
   const [readerTools, setReaderTools] = useState<HTMLDivElement | null>(null);
@@ -416,6 +416,10 @@ export function App() {
             <ChatPanel
               apiKey={apiKey}
               conversation={conversation}
+              onOpenMemory={appPage === "workspace" ? () => {
+                setSettingsSection("memory");
+                navigate("settings");
+              } : undefined}
               isLoading={isLoading}
               onLocateReference={locateReference}
               onRemoveReference={index => {
@@ -456,7 +460,7 @@ export function App() {
       </section>
       <section id="app-page-settings" className="application-page" aria-label="设置页面" hidden={appPage !== "settings"}>
         {appPage === "settings" && notice && <p className={`notice notice-${notice.kind}`}>{notice.text}</p>}
-        {settingsOpened && <SettingsPanel apiKey={apiKey} apiKeyDraft={apiKeyDraft} onApiKeyDraftChange={setApiKeyDraft} onApplyApiKey={applyApiKey} keywords={keywords} keywordDraft={keywordDraft} onKeywordDraftChange={setKeywordDraft} onAddKeyword={e => void addDailyKeyword(e)} onRemoveKeyword={word => void removeDailyKeyword(word)} section={settingsSection} onSectionChange={setSettingsSection} onLoadDaily={loadDailySettings}>
+        {settingsOpened && <SettingsPanel visible={appPage === "settings"} sessionId={activeSessionId || ""} sessionTitle={activeSessionTitle} apiKey={apiKey} apiKeyDraft={apiKeyDraft} onApiKeyDraftChange={setApiKeyDraft} onApplyApiKey={applyApiKey} keywords={keywords} keywordDraft={keywordDraft} onKeywordDraftChange={setKeywordDraft} onAddKeyword={e => void addDailyKeyword(e)} onRemoveKeyword={word => void removeDailyKeyword(word)} section={settingsSection} onSectionChange={setSettingsSection} onLoadDaily={loadDailySettings}>
           <DailyPanel daily={daily} />
           {dailyCurrentRun && <div className="settings-run-inspector"><RunInspector embedded run={dailyCurrentRun} events={dailyRunEvents} onCancel={() => void stopDailyRun()} onRetry={() => void startDailyAction("retry")} onOpenRunCenter={() => void openRunCenter()} cancelling={dailyCancelling}/></div>}
         </SettingsPanel>}

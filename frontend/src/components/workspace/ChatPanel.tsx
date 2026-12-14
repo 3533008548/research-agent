@@ -2,6 +2,7 @@ import { useLayoutEffect, useMemo, useRef } from "react";
 
 import { Icon } from "../Icon";
 import { ChatMessage } from "../ChatMessage";
+import { TopicIndicator } from "./TopicIndicator";
 import { CitationPreview } from "./CitationPreview";
 import { ResearchWorkbench } from "../ResearchWorkbench";
 import { modeLabel, type ResearchMode } from "../../lib/labels";
@@ -18,10 +19,11 @@ const starters = [
 ] as const;
 
 export function ChatPanel({
-  apiKey, conversation, isLoading, onLocateReference, onRemoveReference, comparing, onToggleCompare,
+  apiKey, conversation, onOpenMemory, isLoading, onLocateReference, onRemoveReference, comparing, onToggleCompare,
 }: {
   apiKey: string;
   conversation: ReturnType<typeof useConversation>;
+  onOpenMemory?: () => void;
   isLoading: boolean;
   onLocateReference: (location: PaperLocation) => void;
   onRemoveReference: (index: number) => void;
@@ -122,6 +124,8 @@ export function ChatPanel({
 
         <CitationPreview list={messageListRef} apiKey={apiKey} sessionId={activeSessionId} />
         <form className="composer" aria-label="消息输入区" onSubmit={(event) => void sendMessage(event)}>
+          {activeSessionId && onOpenMemory && <TopicIndicator key={activeSessionId}
+            apiKey={apiKey} session={activeSessionId} onOpen={onOpenMemory} />}
           <input
             ref={uploadInputRef}
             className="file-input"

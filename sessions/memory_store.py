@@ -1,7 +1,8 @@
 """
-🧠 记忆模块 — 对话摘要 + 三元组索引 (SQLite)
+记忆数据库 — 会话摘要、课题笔记及旧版论文线索
 
 结构: APP_DATA_DIR/primary/db/memory.db
+  memory_*  由 sessions.memory.repository.Notebook 管理
   triples   (id, paper_title, relation, value, created_at)
   summaries (id, thread_id, summary, created_at)
 """
@@ -13,10 +14,11 @@ from pathlib import Path
 from typing import Optional
 
 from infra.runtime_paths import get_runtime_paths
+from sessions.memory.repository import Notebook
 
 
 class MemoryStore:
-    """轻量记忆存储 — 三元组 + 会话摘要。"""
+    """Own one serialized SQLite connection for the memory repositories."""
 
     MAX_SUMMARIES_PER_THREAD = 3
 
@@ -28,6 +30,7 @@ class MemoryStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._init_db()
+        self.notebook = Notebook(self._conn, self._lock)
 
     def _init_db(self):
         self._conn.executescript("""
@@ -70,6 +73,7 @@ class MemoryStore:
                 self._conn.commit()
                 return True
             except sqlite3.IntegrityError:
+                self._conn.rollback()
                 return False  # 重复，跳过
 
     def search_triples(self, query: str, limit: int = 10) -> list[dict]:
@@ -96,9 +100,17 @@ class MemoryStore:
 
     # ── 摘要 ──
 
-    def add_summary(self, thread_id: str, summary: str):
+    def reserve_summary(self, thread_id, ticket):
+        with self._lock, self._conn:
+            self._conn.execute("INSERT OR REPLACE INTO summary_jobs VALUES (?,?)", (thread_id, ticket))
+
+    def add_summary(self, thread_id: str, summary: str, *, ticket: str = ""):
         now = datetime.now().isoformat()
-        with self._lock:
+        with self._lock, self._conn:
+            if ticket and not self._conn.execute(
+                "DELETE FROM summary_jobs WHERE session=? AND ticket=?", (thread_id, ticket)
+            ).rowcount:
+                return False  # Superseded or deleted while the model was running.
             self._conn.execute(
                 "INSERT INTO summaries (thread_id, summary, created_at) VALUES (?, ?, ?)",
                 (thread_id, summary, now),
@@ -109,7 +121,7 @@ class MemoryStore:
             ).fetchall()
             for r in rows:
                 self._conn.execute("DELETE FROM summaries WHERE id=?", (r["id"],))
-            self._conn.commit()
+            return True
 
     def get_last_summary_time(self, thread_id: str) -> Optional[str]:
         """获取最近一次摘要的时间戳（用于频率控制）"""
@@ -165,8 +177,9 @@ class MemoryStore:
         return [dict(r) for r in rows]
 
     def delete_summaries(self, thread_id: str) -> int:
-        """删除一个会话产生的摘要；论文三元组和图片缓存属于全局知识，不受影响。"""
-        with self._lock:
+        """清理会话私有记忆及绑定，保留独立课题笔记和全局缓存。"""
+        with self._lock, self._conn:
+            self.notebook.clear_session(thread_id)
             cursor = self._conn.execute(
                 "DELETE FROM summaries WHERE thread_id=?", (thread_id,)
             )

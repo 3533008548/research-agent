@@ -114,6 +114,7 @@ class ResearchResult:
     answer: str
     usage: dict[str, int | float]
     trace: dict[str, Any]
+    memory: str = ""
 
 
 class ResearchOrchestrator:
@@ -505,9 +506,11 @@ class ResearchOrchestrator:
                     critique_text = self._call_model(
                         stage="critic",
                         system=(
-                            "You are a strict evidence critic. Return JSON only with keys verdict "
+                            "You are a strict evidence critic. Return JSON with keys verdict "
                             "(pass or revise) and issues (a short list). Check whether factual claims in "
-                            "the draft are supported by the provided evidence IDs."
+                            "the draft are supported by the provided evidence IDs. On pass you may add an optional "
+                            "memory string (one concise Chinese line) identifying reusable research progress "
+                            "and open limitations for future work, never user preferences or new claims."
                         ),
                         user=self._critic_input(
                             query, draft, evidence, evidence_analysis, steer_context=critic_steers,
@@ -614,7 +617,8 @@ class ResearchOrchestrator:
                     on_progress, "completed", "partial_failed",
                     "研究报告已保留，但自动质检或引用定位尚未通过核验",
                 )
-            return ResearchResult(run_id, status, answer, usage, trace)
+            handoff = critique.get("memory", "") if critique["verdict"] == "pass" and status == "completed" else ""
+            return ResearchResult(run_id, status, answer, usage, trace, memory=handoff)
         except RequestCancelledError:
             trace["duration_ms"] = round((time.perf_counter() - started) * 1000, 1)
             trace["usage"] = dict(usage)
@@ -994,6 +998,7 @@ class ResearchOrchestrator:
         return {
             "verdict": verdict,
             "issues": [str(item)[:300] for item in issues[:4]],
+            **({"memory": data["memory"]} if verdict == "pass" and isinstance(data.get("memory"), str) else {}),
         }
 
     _parse_json_object = staticmethod(parse_json_object)

@@ -5,12 +5,16 @@ import {
   updateWorkspaceSettings,
 } from "../../api";
 import type { DailyKeyword, UserProfile, WorkspaceSettings } from "../../types";
+import { MemoryPanel } from "./MemoryPanel";
 import { ProfilePanel } from "./SimplePanels";
 import { userFacingError } from "../../lib/errors";
 import { DesktopUpdatePanel } from "./DesktopUpdatePanel";
 
 export function SettingsPanel({
   apiKey,
+  sessionId,
+  sessionTitle,
+  visible,
   apiKeyDraft,
   onApiKeyDraftChange,
   onApplyApiKey,
@@ -25,6 +29,9 @@ export function SettingsPanel({
   children,
 }: {
   apiKey: string;
+  sessionId: string;
+  sessionTitle: string;
+  visible: boolean;
   apiKeyDraft: string;
   onApiKeyDraftChange: (v: string) => void;
   onApplyApiKey: () => void;
@@ -33,8 +40,8 @@ export function SettingsPanel({
   onKeywordDraftChange: (v: string) => void;
   onAddKeyword: (e: FormEvent<HTMLFormElement>) => void;
   onRemoveKeyword: (v: string) => void;
-  section: "general" | "daily" | "profile";
-  onSectionChange: (s: "general" | "daily" | "profile") => void;
+  section: "general" | "daily" | "profile" | "memory";
+  onSectionChange: (s: "general" | "daily" | "profile" | "memory") => void;
   onLoadDaily: () => void;
   children: ReactNode;
 }) {
@@ -88,7 +95,7 @@ export function SettingsPanel({
       setBusy(false);
     }
   }
-  function choose(value: "general" | "daily" | "profile") {
+  function choose(value: "general" | "daily" | "profile" | "memory") {
     onSectionChange(value);
     if (value === "daily") onLoadDaily();
     if (value === "profile")
@@ -105,6 +112,7 @@ export function SettingsPanel({
             ["general", "通用"],
             ["daily", "每日检索"],
             ["profile", "用户画像"],
+            ["memory", "记忆中心"],
           ] as const
         ).map(([id, label]) => (
           <button
@@ -331,6 +339,7 @@ export function SettingsPanel({
         </button>
         {children}
       </section>
+      {section === "memory" && <MemoryPanel visible={visible} key={sessionId} session={sessionId} title={sessionTitle} apiKey={apiKey} />}
       {section === "profile" &&
         (profile ? (
           <ProfilePanel profile={profile} />

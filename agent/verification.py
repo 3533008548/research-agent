@@ -17,6 +17,7 @@ def verification_tool_inputs(messages: list[dict]) -> tuple[list[str], list[str]
     """
     from tools.errors import ToolFailure, failure_details
     from tools.results import source_reference
+    from tools.memory import MEMORY_TOOLS
     calls, evidence, failures = {}, [], []
     for message in messages:
         for call in message.get('tool_calls') or []:
@@ -35,6 +36,8 @@ def verification_tool_inputs(messages: list[dict]) -> tuple[list[str], list[str]
             continue
         text = str(message.get('content') or '')
         name, key, source = calls.get(message.get('tool_call_id'), ('unknown', 'unknown', {}))
+        if name in MEMORY_TOOLS and not text.lstrip().startswith("❌"):
+            continue
         label = f'[tool={name} request={key} source={json.dumps(source, ensure_ascii=False)}]'
         if text.lstrip().startswith('❌'):
             if not failure_details(text):
